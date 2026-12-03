@@ -194,3 +194,271 @@ jobs:
             if ($got -ne $expected) { throw "DPAPI ${scope}: erwartet $expected, erhalten $got" }
             Write-Host "DPAPI $scope OK"
           }
+
+  windows-install:
+    # Komplette Probe-Installation so nah am Server wie ohne AD möglich:
+    # lokales Dienstkonto statt gMSA, lokale SMB-Freigabe per UNC-Pfad, API-Key per
+    # DPAPI unter dem Dienstkonto, echte geplante Aufgaben, echtes Ereignisprotokoll.
+    # Open WebUI ist eine Attrappe (tests/windows/mock_openwebui.py), weil die
+    # Windows-Runner keine Linux-Container haben; die echte API prüft der Job
+    # "integration". gMSA und AD-Rechte bleiben für die Abnahme auf dem Test-Server.
+    name: Windows (Probe-Installation)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Wie auf dem Server: Windows PowerShell 5.1
+        shell: powershell
+    env:
+      SVC_USER: owui-svc
+      SHARE_ROOT: C:\owui-ci\share
+      SHARE_NAME: owui-ci
+      DATA_DIR: C:\ProgramData\owui-folder-sync
+      MOCK_PORT: "8080"
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Dienstkonto, Testdaten und SMB-Freigabe anlegen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Zufälliges Kennwort und API-Key je Lauf, im Log maskiert
+          $pw = 'Ow1!' + [guid]::NewGuid().ToString('N')
+          $key = 'sk-ci-' + [guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$pw"
+          Write-Host "::add-mask::$key"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 -Value "SVC_PASSWORD=$pw", "OWUI_TEST_KEY=$key"
+
+          # Normales lokales Konto ohne Adminrechte (vertritt das gMSA)
+          New-LocalUser -Name $env:SVC_USER -Password (ConvertTo-SecureString $pw -AsPlainText -Force) `
+            -PasswordNeverExpires -AccountNeverExpires -Description 'owui-folder-sync CI' | Out-Null
+
+          # Testdaten mit Umlaut und Gedankenstrich im Namen (als Zeichencodes,
+          # damit die Kodierung dieser Datei keine Rolle spielt)
+          $dash = [char]0x2013; $ue = [char]0xDC
+          $files = [ordered]@{
+            "Handbuch\Preise $dash ${ue}bersicht.md" = "# Preise`n"
+            'Handbuch\Unterordner\Ablauf.txt' = "Schritt 1`n"
+            'Handbuch\ignoriert.exe' = 'MZ'
+            'Technik\Netz\Doku.md' = "# Netz`n"
+            'Technik\Server\Doku.md' = "# Server`n"
+            'Technik\_Archiv\alt.md' = "# alt`n"
+          }
+          foreach ($rel in $files.Keys) {
+            $path = Join-Path $env:SHARE_ROOT $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+            [IO.File]::WriteAllText($path, $files[$rel])
+          }
+
+          # NTFS: Vererbung aus, nur Administratoren (Vollzugriff) und das Dienstkonto (Lesen)
+          $grants = '*S-1-5-32-544:(OI)(CI)F', "${env:SVC_USER}:(OI)(CI)RX"
+          & icacls.exe $env:SHARE_ROOT /inheritance:r /grant:r @grants | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "icacls: Exit-Code $LASTEXITCODE" }
+
+          # SMB-Freigabe: Dienstkonto nur Lesen
+          $server = Get-Service LanmanServer
+          if ($server.Status -ne 'Running') { Start-Service LanmanServer }
+          New-SmbShare -Name $env:SHARE_NAME -Path $env:SHARE_ROOT `
+            -ReadAccess "$env:COMPUTERNAME\$env:SVC_USER" -FullAccess '*S-1-5-32-544' | Out-Null
+          Get-ChildItem -Recurse "\\localhost\$env:SHARE_NAME" | Select-Object FullName | Format-Table -AutoSize
+
+      - name: Install-OwuiFolderSync.ps1 mit lokalem Dienstkonto
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
+          $cred = New-Object Management.Automation.PSCredential ".\$env:SVC_USER", $pw
+          & ./deploy/windows/Install-OwuiFolderSync.ps1 -ServiceAccountCredential $cred
+
+          # Ergebnis prüfen: Aufgaben laufen unter dem Dienstkonto, tägliche Aufgabe noch aus
+          foreach ($name in 'Synchronisation', 'Probelauf') {
+            $task = Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName $name
+            Write-Host "$name : $($task.Principal.UserId), LogonType $($task.Principal.LogonType), $($task.State)"
+            if ($task.Principal.UserId -notmatch "$env:SVC_USER$") { throw "$name laeuft nicht unter $env:SVC_USER" }
+          }
+          if ((Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Synchronisation').State -ne 'Disabled') {
+            throw 'Die taegliche Aufgabe muss nach der Erstinstallation deaktiviert sein.'
+          }
+          $acl = Get-Acl -LiteralPath $env:DATA_DIR
+          $acl.Access | Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize
+          if (-not $acl.AreAccessRulesProtected) { throw 'Datenordner erbt noch Rechte.' }
+
+      - name: Konfiguration mit UNC-Pfaden schreiben
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dash = [char]0x2013
+          $unc = "\\localhost\$env:SHARE_NAME"
+          $yaml = @"
+          openwebui:
+            url: http://127.0.0.1:$env:MOCK_PORT
+            api_key_file: $env:DATA_DIR\api-key.dpapi
+            create_missing_groups: true
+          defaults:
+            include: ["*.md", "*.txt"]
+          sources:
+            - name: "Vertrieb $dash Handbuch"
+              path: $unc\Handbuch
+              mode: folder
+              read_groups: ["CI-Vertrieb"]
+            - name: "Technik $dash {subfolder}"
+              path: $unc\Technik
+              mode: subfolders
+              exclude: ["_Archiv"]
+              read_groups: ["CI-Technik"]
+          "@
+          # Datei bleibt bestehen (Rechte vom Installer: Dienstkonto nur Lesen)
+          [IO.File]::WriteAllText("$env:DATA_DIR\config.yaml", $yaml, (New-Object Text.UTF8Encoding $false))
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $env:PYTHONUTF8 = '1'
+          $exe = 'C:\Program Files\owui-folder-sync\venv\Scripts\owui-folder-sync.exe'
+          & $exe --config "$env:DATA_DIR\config.yaml" validate
+          if ($LASTEXITCODE -ne 0) { throw "validate: Exit-Code $LASTEXITCODE" }
+
+      - name: Open-WebUI-Attrappe starten
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $python = 'C:\Program Files\owui-folder-sync\venv\Scripts\python.exe'
+          $mock = Join-Path $PWD 'tests\windows\mock_openwebui.py'
+          $log = "$env:RUNNER_TEMP\mock.log"
+          # Ueber WMI starten: Prozesse aus Start-Process beendet der Runner am Ende des Schritts.
+          $cmd = 'cmd.exe /c ""{0}" "{1}" --port {2} --api-key {3} > "{4}" 2>&1"' -f
+            $python, $mock, $env:MOCK_PORT, $env:OWUI_TEST_KEY, $log
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }
+          if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create: $($r.ReturnValue)" }
+          for ($i = 0; $i -lt 30; $i++) {
+            try { Invoke-RestMethod "http://127.0.0.1:$env:MOCK_PORT/health" | Out-Null }
+            catch { Start-Sleep -Seconds 1; continue }
+            Write-Host 'Attrappe laeuft.'
+            exit 0
+          }
+          Get-Content $log -ErrorAction SilentlyContinue
+          throw 'Attrappe startet nicht.'
+
+      - name: Set-OwuiApiKey.ps1 (DPAPI unter dem Dienstkonto)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
+          $cred = New-Object Management.Automation.PSCredential ".\$env:SVC_USER", $pw
+          $secureKey = ConvertTo-SecureString $env:OWUI_TEST_KEY -AsPlainText -Force
+          & ./deploy/windows/Set-OwuiApiKey.ps1 -ServiceAccountCredential $cred -ApiKey $secureKey
+
+          # Gegenprobe: Der Admin kann die Datei nicht entschlüsseln, sie gehört dem Dienstkonto.
+          Add-Type -AssemblyName System.Security
+          $blob = [IO.File]::ReadAllBytes("$env:DATA_DIR\api-key.dpapi")
+          $adminCanRead = $true
+          try { [void][Security.Cryptography.ProtectedData]::Unprotect($blob, $null, 'CurrentUser') }
+          catch { $adminCanRead = $false }
+          if ($adminCanRead) { throw 'Der Admin kann den Key entschluesseln, er ist nicht ans Dienstkonto gebunden.' }
+          Write-Host 'OK: nur das Dienstkonto kann den Key entschluesseln.'
+          $once = 'API-Key speichern (einmalig)'
+          if (Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName $once -ErrorAction SilentlyContinue) {
+            throw 'Die einmalige Aufgabe wurde nicht entfernt.'
+          }
+          if (Get-ChildItem $env:DATA_DIR -Filter 'api-key-uebergabe-*') { throw 'Uebergabedatei liegt noch herum.' }
+
+      - name: Abnahme mit Probelauf (Test-OwuiFolderSync.ps1 -TestEventLog -RunPlan)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./deploy/windows/Test-OwuiFolderSync.ps1 -ServiceAccount ".\$env:SVC_USER" -TestEventLog -RunPlan
+          if ($LASTEXITCODE -ne 0) { throw "Test-OwuiFolderSync.ps1: Exit-Code $LASTEXITCODE" }
+
+          $out = Get-Content "$env:DATA_DIR\logs\letzter-plan.txt" -Raw -Encoding UTF8
+          if ($out -notmatch "\\$env:SVC_USER, Exit-Code 0") { throw 'Probelauf falsch gelaufen.' }
+          if ($out -notmatch 'Vertrieb \u2013 Handbuch \[neu\]') { throw 'Sammlung fehlt im Plan, Umlaute kaputt?' }
+          if ($out -notmatch 'Technik \u2013 Netz \[neu\]') { throw 'Unterordner fehlt im Plan.' }
+          if ($out -match '_Archiv') { throw 'Ausgenommener Ordner taucht im Plan auf.' }
+          $state = Invoke-RestMethod "http://127.0.0.1:$env:MOCK_PORT/_mock/state"
+          if ($state.rejected -ne 0) { throw 'Open WebUI hat den API-Key abgewiesen.' }
+          if (@($state.knowledge).Count -ne 0) { throw 'Der Probelauf hat Sammlungen angelegt.' }
+
+      - name: Synchronisation zweimal unter dem Dienstkonto (Test-OwuiFolderSync.ps1 -RunSync)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./deploy/windows/Test-OwuiFolderSync.ps1 -ServiceAccount ".\$env:SVC_USER" -RunSync
+          if ($LASTEXITCODE -ne 0) { throw "1. Lauf: Exit-Code $LASTEXITCODE" }
+          $state = Invoke-RestMethod "http://127.0.0.1:$env:MOCK_PORT/_mock/state"
+          $state | ConvertTo-Json -Depth 6
+          $got = @(foreach ($kb in $state.knowledge) {
+            foreach ($f in $kb.files) { "$($kb.name)|$($f.path)|$($f.filename)" }
+          }) | Sort-Object
+          $dash = [char]0x2013; $ue = [char]0xDC
+          $expected = @(
+            "Technik $dash Netz||Doku.md"
+            "Technik $dash Server||Doku.md"
+            "Vertrieb $dash Handbuch||Preise $dash ${ue}bersicht.md"
+            "Vertrieb $dash Handbuch|Unterordner|Ablauf.txt"
+          ) | Sort-Object
+          if (Compare-Object $got $expected -CaseSensitive) { throw "Dateien in Open WebUI: $($got -join '; ')" }
+          $groups = (@($state.groups) | Sort-Object) -join ','
+          if ($groups -ne 'CI-Technik,CI-Vertrieb') { throw "Gruppen: $groups" }
+          if ((Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Synchronisation').State -ne 'Disabled') {
+            throw 'Test-OwuiFolderSync.ps1 -RunSync hat die taegliche Aufgabe nicht wieder deaktiviert.'
+          }
+
+          # Zweiter Lauf: nichts zu tun
+          & ./deploy/windows/Test-OwuiFolderSync.ps1 -ServiceAccount ".\$env:SVC_USER" -RunSync
+          if ($LASTEXITCODE -ne 0) { throw "2. Lauf: Exit-Code $LASTEXITCODE" }
+          $out = Get-Content "$env:DATA_DIR\logs\letzter-run.txt" -Raw -Encoding UTF8
+          if ($out -notmatch 'Dateien: \+0 ~0 -0, 2 unver\u00e4ndert') { throw 'Zweiter Lauf hat etwas geaendert.' }
+
+          # Zustand, Sperre und Logs hat das Dienstkonto geschrieben
+          foreach ($f in 'state.json', 'logs\owui-folder-sync.log') {
+            $owner = (Get-Acl -LiteralPath (Join-Path $env:DATA_DIR $f)).Owner
+            Write-Host "$f gehoert $owner"
+            if ($owner -notmatch "\\$env:SVC_USER$") { throw "$f wurde nicht vom Dienstkonto geschrieben ($owner)." }
+          }
+
+      - name: Fehlerfall - falscher API-Key bricht mit Exit-Code 3 ab
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module ./deploy/windows/OwuiFolderSync.Deploy.psm1
+          $url = "http://127.0.0.1:$env:MOCK_PORT/_mock/api-key"
+          $body = @{ api_key = 'sk-anderer-key' } | ConvertTo-Json
+          Invoke-RestMethod $url -Method Post -ContentType 'application/json' -Body $body | Out-Null
+          try {
+            $code = Invoke-OwuiTaskAndWait -TaskPath '\owui-folder-sync\' -TaskName 'Probelauf' -TimeoutSeconds 300
+          }
+          finally {
+            $body = @{ api_key = $env:OWUI_TEST_KEY } | ConvertTo-Json
+            Invoke-RestMethod $url -Method Post -ContentType 'application/json' -Body $body | Out-Null
+          }
+          Get-Content "$env:DATA_DIR\logs\letzter-plan.txt" -Encoding UTF8
+          if ($code -ne 3) { throw "Exit-Code $code statt 3" }
+
+      - name: Ereignisprotokoll prüfen
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'owui-folder-sync' })
+          $events | Sort-Object TimeCreated | Format-Table TimeCreated, Id, LevelDisplayName, Message -AutoSize -Wrap |
+            Out-String -Width 200
+          $checks = @(
+            @{ Id = 1; Pattern = 'Testeintrag' }
+            @{ Id = 1000; Pattern = '^Probelauf beendet: 3 Sammlung\(en\), 0 fehlgeschlagen' }
+            @{ Id = 1000; Pattern = '^Lauf beendet: 3 Sammlung\(en\), 0 fehlgeschlagen' }
+            @{ Id = 1003; Pattern = 'API-Key ung\u00fcltig' }
+          )
+          foreach ($c in $checks) {
+            $hit = $events | Where-Object { $_.Id -eq $c.Id -and $_.Message -match $c.Pattern }
+            if (-not $hit) { throw "Kein Ereignis $($c.Id) mit '$($c.Pattern)'" }
+            Write-Host "OK: Ereignis $($c.Id) ($($c.Pattern))"
+          }
+          $runs = @($events | Where-Object { $_.Id -eq 1000 -and $_.Message -match '^Lauf beendet' })
+          if ($runs.Count -ne 2) { throw "$($runs.Count) statt 2 Ereignisse fuer die beiden Laeufe" }
+
+      - name: Diagnose bei Fehlern
+        if: failure()
+        run: |
+          Get-ScheduledTask -TaskPath '\owui-folder-sync\' -ErrorAction SilentlyContinue | ForEach-Object {
+            $info = Get-ScheduledTaskInfo -InputObject $_
+            '{0}: {1}, zuletzt {2}, Ergebnis 0x{3:X}' -f $_.TaskName, $_.State, $info.LastRunTime, $info.LastTaskResult
+          }
+          Get-ChildItem "$env:DATA_DIR\logs" -File -ErrorAction SilentlyContinue | ForEach-Object {
+            "===== $($_.Name)"; Get-Content $_.FullName -Encoding UTF8 -Tail 100
+          }
+          foreach ($f in @('mock.log')) {
+            "===== $f"; Get-Content (Join-Path $env:RUNNER_TEMP $f) -Tail 100 -ErrorAction SilentlyContinue
+          }
+          $filter = @{ LogName = 'Microsoft-Windows-TaskScheduler/Operational' }
+          Get-WinEvent -FilterHashtable $filter -MaxEvents 40 -ErrorAction SilentlyContinue |
+            Format-Table TimeCreated, Id, Message -AutoSize -Wrap | Out-String -Width 250

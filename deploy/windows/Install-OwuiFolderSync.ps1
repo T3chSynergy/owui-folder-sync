@@ -38,8 +38,18 @@
 
     Den API-Key speichert danach Set-OwuiApiKey.ps1.
 
+    Statt des gMSA lässt sich mit -ServiceAccountCredential ein normales Konto
+    mit Kennwort verwenden. Das ist für Test-Server ohne gMSA und für die
+    Probe-Installation in GitHub Actions gedacht, nicht für den Betrieb: Das
+    Kennwort liegt dann in der Aufgabenplanung und wechselt nicht automatisch.
+    Schritt 1 entfällt in diesem Fall.
+
 .PARAMETER GmsaAccount
     Das gMSA, z. B. "FIRMA\gmsa-owuisync$" (Domäne und "$" sind optional).
+
+.PARAMETER ServiceAccountCredential
+    Nur für Tests: normales Konto mit Kennwort statt des gMSA, z. B.
+    (Get-Credential '.\owui-svc'). Ohne Domäne ist ein lokales Konto gemeint.
 
 .PARAMETER SourcePath
     Ordner mit dem Quellstand (enthält pyproject.toml und uv.lock).
@@ -71,10 +81,13 @@
     # nach der Abnahme
     .\Install-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$' -EnableTask
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Gmsa')]
 param(
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Gmsa')]
     [string] $GmsaAccount,
+
+    [Parameter(Mandatory, ParameterSetName = 'Konto')]
+    [System.Management.Automation.PSCredential] $ServiceAccountCredential,
 
     [string] $SourcePath = (Join-Path $PSScriptRoot '..\..'),
 
@@ -123,36 +136,45 @@ if ($runTask -and $runTask.State -eq 'Running') {
 }
 
 # 1. gMSA ---------------------------------------------------------------------
-Write-OwuiStep 'gMSA prüfen'
-$gmsa = Resolve-OwuiGmsa -Name $GmsaAccount
-Write-OwuiInfo "Konto: $($gmsa.Account) ($($gmsa.Sid.Value))"
-
-if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
-    if (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue) {
-        Write-OwuiInfo 'PowerShell-Modul ActiveDirectory fehlt, installiere Feature RSAT-AD-PowerShell ...'
-        Install-WindowsFeature RSAT-AD-PowerShell | Out-Null
-    }
-}
-if (Get-Module -ListAvailable -Name ActiveDirectory) {
-    Import-Module ActiveDirectory
-    $samWithoutDollar = $gmsa.SamAccountName.TrimEnd('$')
-    if (-not (Test-ADServiceAccount -Identity $samWithoutDollar)) {
-        Install-ADServiceAccount -Identity $samWithoutDollar
-    }
-    if (-not (Test-ADServiceAccount -Identity $samWithoutDollar)) {
-        throw ("Test-ADServiceAccount ist fehlgeschlagen. Darf dieser Server ($env:COMPUTERNAME) das Kennwort " +
-            'des gMSA abrufen (New-OwuiGmsa.ps1 -ComputerName)? Ist der KDS-Stammschlüssel schon wirksam?')
-    }
-    Write-OwuiOk 'Test-ADServiceAccount erfolgreich.'
+if ($PSCmdlet.ParameterSetName -eq 'Konto') {
+    Write-OwuiStep 'Dienstkonto prüfen'
+    $svc = Resolve-OwuiPasswordAccount -Name $ServiceAccountCredential.UserName
+    $svc.Credential = $ServiceAccountCredential
+    Write-OwuiInfo "Konto: $($svc.Account) ($($svc.Sid.Value))"
+    Write-Warning 'Konto mit Kennwort statt gMSA: nur für Test-Server und CI gedacht, nicht für den Betrieb.'
 }
 else {
-    Write-Warning ('Modul ActiveDirectory nicht verfügbar, gMSA kann nicht mit Test-ADServiceAccount geprüft werden. ' +
-        'Die geplante Aufgabe funktioniert trotzdem, wenn der Server das Kennwort abrufen darf.')
+    Write-OwuiStep 'gMSA prüfen'
+    $svc = Resolve-OwuiGmsa -Name $GmsaAccount
+    Write-OwuiInfo "Konto: $($svc.Account) ($($svc.Sid.Value))"
+
+    if (-not (Get-Module -ListAvailable -Name ActiveDirectory)) {
+        if (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue) {
+            Write-OwuiInfo 'PowerShell-Modul ActiveDirectory fehlt, installiere Feature RSAT-AD-PowerShell ...'
+            Install-WindowsFeature RSAT-AD-PowerShell | Out-Null
+        }
+    }
+    if (Get-Module -ListAvailable -Name ActiveDirectory) {
+        Import-Module ActiveDirectory
+        $samWithoutDollar = $svc.SamAccountName.TrimEnd('$')
+        if (-not (Test-ADServiceAccount -Identity $samWithoutDollar)) {
+            Install-ADServiceAccount -Identity $samWithoutDollar
+        }
+        if (-not (Test-ADServiceAccount -Identity $samWithoutDollar)) {
+            throw ("Test-ADServiceAccount ist fehlgeschlagen. Darf dieser Server ($env:COMPUTERNAME) das Kennwort " +
+                'des gMSA abrufen (New-OwuiGmsa.ps1 -ComputerName)? Ist der KDS-Stammschlüssel schon wirksam?')
+        }
+        Write-OwuiOk 'Test-ADServiceAccount erfolgreich.'
+    }
+    else {
+        Write-Warning ('Modul ActiveDirectory nicht verfügbar, gMSA kann nicht mit Test-ADServiceAccount geprüft werden. ' +
+            'Die geplante Aufgabe funktioniert trotzdem, wenn der Server das Kennwort abrufen darf.')
+    }
 }
 
 # 2. Anmelden als Batchauftrag -----------------------------------------------
 Write-OwuiStep 'Recht "Anmelden als Batchauftrag"'
-if (Grant-OwuiBatchLogonRight -Sid $gmsa.Sid) {
+if (Grant-OwuiBatchLogonRight -Sid $svc.Sid) {
     Write-OwuiOk 'Recht vergeben (lokale Sicherheitsrichtlinie).'
 }
 else {
@@ -170,7 +192,7 @@ foreach ($dir in $InstallDir, $binDir, $DataDir, (Join-Path $DataDir 'logs')) {
 # Programmordner: erbt von "C:\Program Files" (Benutzer dürfen lesen/ausführen).
 # Datenordner: nur SYSTEM, Administratoren und das gMSA. Das gMSA braucht "Ändern"
 # für Zustand, Logs, Sperrdatei, oikb-Datenbank und den API-Key.
-Set-OwuiAcl -Path $DataDir -GmsaSid $gmsa.Sid -GmsaRights Modify
+Set-OwuiAcl -Path $DataDir -AccountSid $svc.Sid -AccountRights Modify
 Write-OwuiOk "$DataDir (gMSA: Ändern, sonst nur SYSTEM und Administratoren)"
 
 # 4. uv -----------------------------------------------------------------------
@@ -197,7 +219,14 @@ else {
             $url = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
             Write-OwuiInfo "Lade $url"
             Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-            $expected = ((Invoke-WebRequest -Uri "$url.sha256" -UseBasicParsing).Content -split '\s+')[0].Trim().ToLowerInvariant()
+            # Als Datei laden: Windows PowerShell 5.1 liefert .Content bei application/octet-stream
+            # als Byte-Array, nicht als Text.
+            $shaFile = Join-Path $tmp 'uv.zip.sha256'
+            Invoke-WebRequest -Uri "$url.sha256" -OutFile $shaFile -UseBasicParsing
+            $expected = ((Get-Content -LiteralPath $shaFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            if ($expected -notmatch '^[0-9a-f]{64}$') {
+                throw "Prüfsummendatei von uv ist unbrauchbar: '$expected'"
+            }
             $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($expected -ne $actual) {
                 throw "SHA-256 von uv stimmt nicht (erwartet $expected, erhalten $actual)."
@@ -267,7 +296,7 @@ else {
     Write-OwuiOk "$configFile ist vorhanden und bleibt unverändert."
 }
 # Das gMSA darf die Konfiguration nur lesen.
-Set-OwuiAcl -Path $configFile -GmsaSid $gmsa.Sid -GmsaRights ReadAndExecute
+Set-OwuiAcl -Path $configFile -AccountSid $svc.Sid -AccountRights ReadAndExecute
 $env:OWUI_FOLDER_SYNC_CONFIG = $configFile
 & $toolExe validate | Out-Null
 if ($LASTEXITCODE -eq 0) {
@@ -292,7 +321,6 @@ else {
 Write-OwuiStep 'Geplante Aufgaben'
 $wrapper = Join-Path $appDir 'deploy\windows\Invoke-OwuiFolderSync.ps1'
 $psExe = Get-OwuiPowerShellExe
-$principal = New-OwuiTaskPrincipal -Account $gmsa.Account
 
 function New-WrapperAction([string] $Command) {
     $arguments = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Command {1} -InstallDir "{2}" -DataDir "{3}"' -f
@@ -306,10 +334,9 @@ if ($runTask) { $wasEnabled = $runTask.State -ne 'Disabled' }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Hours 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $trigger = New-ScheduledTaskTrigger -Daily -At $DailyAt
-Register-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.RunTaskName `
-    -Action (New-WrapperAction 'run') -Trigger $trigger -Principal $principal -Settings $settings `
-    -Description 'owui-folder-sync: tägliche Synchronisation Fileserver -> Open WebUI (owui-folder-sync run)' `
-    -Force | Out-Null
+Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.RunTaskName -Account $svc `
+    -Action (New-WrapperAction 'run') -Trigger $trigger -Settings $settings `
+    -Description 'owui-folder-sync: tägliche Synchronisation Fileserver -> Open WebUI (owui-folder-sync run)'
 if ($EnableTask -or $wasEnabled) {
     Enable-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.RunTaskName | Out-Null
     Write-OwuiOk "$($defaults.TaskPath)$($defaults.RunTaskName): täglich $DailyAt, AKTIV"
@@ -322,10 +349,9 @@ else {
 # Probelauf (nur manuell)
 $planSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit (New-TimeSpan -Hours 4) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.PlanTaskName `
-    -Action (New-WrapperAction 'plan') -Principal $principal -Settings $planSettings `
-    -Description 'owui-folder-sync: Probelauf (owui-folder-sync plan), ändert nichts. Ausgabe in logs\letzter-plan.txt' `
-    -Force | Out-Null
+Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.PlanTaskName -Account $svc `
+    -Action (New-WrapperAction 'plan') -Settings $planSettings `
+    -Description 'owui-folder-sync: Probelauf (owui-folder-sync plan), ändert nichts. Ausgabe in logs\letzter-plan.txt'
 Write-OwuiOk "$($defaults.TaskPath)$($defaults.PlanTaskName): manuell starten"
 
 # Zusammenfassung -------------------------------------------------------------
@@ -334,5 +360,10 @@ Write-OwuiInfo "Programm:      $InstallDir"
 Write-OwuiInfo "Konfiguration: $configFile"
 Write-OwuiInfo 'Nächste Schritte (siehe docs/installation-windows.md):'
 Write-OwuiInfo "  1. config.yaml anpassen und prüfen:  & '$toolExe' --config '$configFile' validate"
-Write-OwuiInfo "  2. API-Key speichern:                .\Set-OwuiApiKey.ps1 -GmsaAccount '$($gmsa.Account)'"
+if ($svc.IsGmsa) {
+    Write-OwuiInfo "  2. API-Key speichern:                .\Set-OwuiApiKey.ps1 -GmsaAccount '$($svc.Account)'"
+}
+else {
+    Write-OwuiInfo "  2. API-Key speichern:                .\Set-OwuiApiKey.ps1 -ServiceAccountCredential (Get-Credential '$($svc.Account)')"
+}
 Write-OwuiInfo '  3. Abnahme:                          .\Test-OwuiFolderSync.ps1 -RunPlan'
