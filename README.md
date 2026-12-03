@@ -118,6 +118,12 @@ docker run -d --name owui-test -p 3000:8080 -e WEBUI_SECRET_KEY=test \
 OWUI_TEST_URL=http://localhost:3000 uv run pytest tests/integration
 ```
 
+Die Windows-Seite (Installationsskripte, Aufgabenplanung, DPAPI, UNC-Pfade,
+Ereignisprotokoll) spielt der Job „Windows (Probe-Installation)“ bei jedem Pull
+Request auf einem Windows-Runner durch, mit einem lokalen Konto statt gMSA und
+einer Open-WebUI-Attrappe, siehe
+[Probe-Installation in CI](docs/installation-windows.md#probe-installation-in-ci).
+
 ### Befehle
 
 | Befehl | Zweck |

@@ -6,10 +6,12 @@ liegen unter [`deploy/windows/`](../deploy/windows). Alle Skripte sind
 idempotent: Sie lassen sich gefahrlos erneut ausführen, zum Beispiel nach einem
 Fehler oder für ein Update.
 
-> **Stand:** Die Skripte sind in GitHub Actions auf einem Windows-Runner geprüft
-> (PSScriptAnalyzer, Syntax unter Windows PowerShell 5.1, Aufgaben-Wrapper und
-> DPAPI-Kompatibilität mit dem Programm). AD, gMSA, Aufgabenplanung und
-> Fileserver-Zugriff lassen sich dort nicht nachstellen. Diese Teile werden erst
+> **Stand:** Die Skripte sind in GitHub Actions auf einem Windows-Runner geprüft:
+> PSScriptAnalyzer, Syntax unter Windows PowerShell 5.1, Aufgaben-Wrapper und
+> DPAPI-Kompatibilität mit dem Programm. Dazu spielt der Job „Windows
+> (Probe-Installation)“ bei jedem Pull Request eine komplette Installation durch
+> (siehe [Probe-Installation in CI](#probe-installation-in-ci)). AD, gMSA und ein
+> echter Fileserver lassen sich dort nicht nachstellen. Diese Teile werden erst
 > mit der [Abnahme](#schritt-6-abnahme) auf dem Test-Server bestätigt.
 
 ## Überblick
@@ -338,6 +340,31 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
       `.\Install-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$' -EnableTask`
 - [ ] F3 In der Aufgabenplanung steht „Nächste Laufzeit“ zur geplanten Uhrzeit;
       am nächsten Morgen „Letztes Ergebnis“ 0 (oder 1) und Ereignis 1000/1001.
+
+## Probe-Installation in CI
+
+Der Job „Windows (Probe-Installation)“ in
+[`.github/workflows/pr-checks.yml`](../.github/workflows/pr-checks.yml) führt
+die Schritte 3 bis 6 auf einem frischen Windows-Runner aus, mit diesen
+Unterschieden zum Server:
+
+| Server | CI |
+| --- | --- |
+| gMSA (`-GmsaAccount`) | lokales Konto ohne Adminrechte mit zufälligem Kennwort (`-ServiceAccountCredential`) |
+| Fileserver `\\fs01\…` | lokale SMB-Freigabe, gelesen über `\\localhost\owui-ci\…`; nur das Dienstkonto darf lesen |
+| Open WebUI | Attrappe [`tests/windows/mock_openwebui.py`](../tests/windows/mock_openwebui.py), weil die Runner keine Linux-Container haben |
+
+Geprüft werden: Installation inklusive Rechten und Aufgaben, API-Key per DPAPI
+unter dem Dienstkonto (der Admin kann ihn nicht entschlüsseln), Probelauf und
+zwei Läufe als geplante Aufgaben unter dem Dienstkonto, Exit-Code 3 bei falschem
+API-Key und die Einträge im Ereignisprotokoll. Ob owui-folder-sync die echte API
+von Open WebUI richtig bedient, prüft der Integrationstest gegen Open WebUI in
+Docker.
+
+Den Testmodus mit `-ServiceAccountCredential` (bzw. `-ServiceAccount` bei
+`Test-OwuiFolderSync.ps1`) kann man auch auf einem Test-Server ohne gMSA
+verwenden. Für den Betrieb ist er nicht gedacht: Das Kennwort liegt dann in der
+Aufgabenplanung und wechselt nicht automatisch.
 
 ## Update
 
