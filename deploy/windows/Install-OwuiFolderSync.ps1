@@ -219,7 +219,14 @@ else {
             $url = "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
             Write-OwuiInfo "Lade $url"
             Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-            $expected = ((Invoke-WebRequest -Uri "$url.sha256" -UseBasicParsing).Content -split '\s+')[0].Trim().ToLowerInvariant()
+            # Als Datei laden: Windows PowerShell 5.1 liefert .Content bei application/octet-stream
+            # als Byte-Array, nicht als Text.
+            $shaFile = Join-Path $tmp 'uv.zip.sha256'
+            Invoke-WebRequest -Uri "$url.sha256" -OutFile $shaFile -UseBasicParsing
+            $expected = ((Get-Content -LiteralPath $shaFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+            if ($expected -notmatch '^[0-9a-f]{64}$') {
+                throw "Prüfsummendatei von uv ist unbrauchbar: '$expected'"
+            }
             $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($expected -ne $actual) {
                 throw "SHA-256 von uv stimmt nicht (erwartet $expected, erhalten $actual)."
