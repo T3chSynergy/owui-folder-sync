@@ -80,7 +80,7 @@ $protectedData = [System.Security.Cryptography.ProtectedData]
 $scopeMachine = [System.Security.Cryptography.DataProtectionScope]::LocalMachine
 $scopeUser = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
 
-function Clear-Bytes([byte[]] $Bytes) {
+function Clear-ByteArray([byte[]] $Bytes) {
     if ($Bytes) { [Array]::Clear($Bytes, 0, $Bytes.Length) }
 }
 
@@ -102,7 +102,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Import') {
         for ($i = 0; $same -and $i -lt $plain.Length; $i++) {
             $same = $check[$i] -eq $plain[$i]
         }
-        Clear-Bytes $check
+        Clear-ByteArray $check
         if (-not $same) { throw 'Kontrolle fehlgeschlagen: entschlüsselter Key weicht ab.' }
         Move-Item -LiteralPath $tmpFile -Destination $KeyFile -Force
         Set-Content -LiteralPath $status -Encoding UTF8 -Value (
@@ -117,7 +117,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Import') {
         exit 1
     }
     finally {
-        Clear-Bytes $plain
+        Clear-ByteArray $plain
     }
 }
 
@@ -155,10 +155,10 @@ finally {
     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
 }
 
-function Save-KeyForGmsa {
+function Save-KeyForGmsa([string] $ProgramDir) {
     # CurrentUser-Weg: Übergabedatei + einmalige Aufgabe unter dem gMSA
     Write-OwuiStep "API-Key mit DPAPI für $($gmsa.Account) speichern"
-    $selfScript = Join-Path $InstallDir 'app\deploy\windows\Set-OwuiApiKey.ps1'
+    $selfScript = Join-Path $ProgramDir 'app\deploy\windows\Set-OwuiApiKey.ps1'
     if (-not (Test-Path -LiteralPath $selfScript)) {
         throw "$selfScript fehlt. Bitte zuerst Install-OwuiFolderSync.ps1 ausführen."
     }
@@ -214,11 +214,11 @@ try {
         Write-OwuiOk "$KeyFile (lesbar nur für SYSTEM, Administratoren und $($gmsa.Account))"
     }
     else {
-        Save-KeyForGmsa
+        Save-KeyForGmsa -ProgramDir $InstallDir
     }
 }
 finally {
-    Clear-Bytes $plain
+    Clear-ByteArray $plain
 }
 
 Write-OwuiInfo 'Prüfen, ob Open WebUI den Key annimmt: .\Test-OwuiFolderSync.ps1 -RunPlan'

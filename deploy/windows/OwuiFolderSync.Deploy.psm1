@@ -26,7 +26,10 @@ $script:SidSystem = New-Object System.Security.Principal.SecurityIdentifier 'S-1
 $script:SidAdministrators = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
 
 function Get-OwuiDefault {
-    <# Liefert die Standardwerte (Pfade, Namen) als Objekt. #>
+    <#
+    .SYNOPSIS
+        Liefert die Standardwerte (Pfade, Namen) als Objekt.
+    #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param()
@@ -41,7 +44,10 @@ function Get-OwuiDefault {
 }
 
 function Write-OwuiStep {
-    <# Überschrift eines Installationsschritts auf der Konsole. #>
+    <#
+    .SYNOPSIS
+        Überschrift eines Installationsschritts auf der Konsole.
+    #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $Message)
     Write-Host ''
@@ -49,19 +55,30 @@ function Write-OwuiStep {
 }
 
 function Write-OwuiInfo {
+    <#
+    .SYNOPSIS
+        Eingerückte Zeile auf der Konsole.
+    #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $Message)
     Write-Host "    $Message"
 }
 
 function Write-OwuiOk {
+    <#
+    .SYNOPSIS
+        Erfolgsmeldung (grün) auf der Konsole.
+    #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $Message)
     Write-Host "    OK: $Message" -ForegroundColor Green
 }
 
 function Assert-OwuiAdministrator {
-    <# Bricht ab, wenn die Sitzung nicht als Administrator (erhöht) läuft. #>
+    <#
+    .SYNOPSIS
+        Bricht ab, wenn die Sitzung nicht als Administrator (erhöht) läuft.
+    #>
     [CmdletBinding()]
     param()
     $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
@@ -201,7 +218,10 @@ function Grant-OwuiBatchLogonRight {
 }
 
 function Test-OwuiBatchLogonRight {
-    <# Prüft, ob die SID in der lokalen Richtlinie "Anmelden als Batchauftrag" steht. #>
+    <#
+    .SYNOPSIS
+        Prüft, ob die SID in der lokalen Richtlinie "Anmelden als Batchauftrag" steht.
+    #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $Sid)
@@ -223,7 +243,10 @@ function Test-OwuiBatchLogonRight {
 }
 
 function New-OwuiTaskPrincipal {
-    <# Prinzipal für Aufgaben unter dem gMSA (ohne Kennwort, LogonType Password). #>
+    <#
+    .SYNOPSIS
+        Prinzipal für Aufgaben unter dem gMSA (ohne Kennwort, LogonType Password).
+    #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string] $Account)
     # Bei gMSA ist "Password" richtig: Windows holt das Kennwort selbst aus dem AD.
@@ -265,7 +288,10 @@ function Invoke-OwuiTaskAndWait {
 }
 
 function Get-OwuiPowerShellExe {
-    <# Pfad zu Windows PowerShell 5.1 (für Aufgaben-Aktionen). #>
+    <#
+    .SYNOPSIS
+        Pfad zu Windows PowerShell 5.1 (für Aufgaben-Aktionen).
+    #>
     [CmdletBinding()]
     [OutputType([string])]
     param()

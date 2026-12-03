@@ -63,9 +63,9 @@ function Get-ExitCodeText([int] $Code) {
     }
 }
 
-function Invoke-TaskWithOutput([string] $TaskName, [string] $OutputName) {
+function Invoke-TaskWithOutput([string] $TaskName, [string] $OutputName, [int] $Minutes) {
     Write-OwuiStep "Aufgabe '$($defaults.TaskPath)$TaskName' starten (unter dem gMSA)"
-    $code = Invoke-OwuiTaskAndWait -TaskPath $defaults.TaskPath -TaskName $TaskName -TimeoutSeconds ($TimeoutMinutes * 60)
+    $code = Invoke-OwuiTaskAndWait -TaskPath $defaults.TaskPath -TaskName $TaskName -TimeoutSeconds ($Minutes * 60)
     $out = Join-Path $DataDir "logs\$OutputName"
     if (Test-Path -LiteralPath $out) {
         Write-Host ''
@@ -73,7 +73,7 @@ function Invoke-TaskWithOutput([string] $TaskName, [string] $OutputName) {
     }
     $status = 'FEHLER'
     if ($code -eq 0) { $status = 'OK' } elseif ($code -eq 1) { $status = 'WARNUNG' }
-    Add-Result $TaskName $status ("Exit-Code {0}: {1}" -f $code, (Get-ExitCodeText $code))
+    Add-Result -Check $TaskName -Status $status -Detail ("Exit-Code {0}: {1}" -f $code, (Get-ExitCodeText -Code $code))
 }
 
 $exe = Join-Path $InstallDir 'venv\Scripts\owui-folder-sync.exe'
@@ -82,38 +82,38 @@ $configFile = Join-Path $DataDir 'config.yaml'
 # gMSA ------------------------------------------------------------------------
 try {
     $gmsa = Resolve-OwuiGmsa -Name $GmsaAccount
-    Add-Result 'gMSA im AD' 'OK' "$($gmsa.Account) ($($gmsa.Sid.Value))"
+    Add-Result -Check 'gMSA im AD' -Status 'OK' -Detail "$($gmsa.Account) ($($gmsa.Sid.Value))"
 }
 catch {
-    Add-Result 'gMSA im AD' 'FEHLER' $_.Exception.Message
+    Add-Result -Check 'gMSA im AD' -Status 'FEHLER' -Detail $_.Exception.Message
     $results | Format-Table -AutoSize -Wrap
     exit 1
 }
 if (Get-Module -ListAvailable -Name ActiveDirectory) {
     Import-Module ActiveDirectory
     if (Test-ADServiceAccount -Identity $gmsa.SamAccountName.TrimEnd('$')) {
-        Add-Result 'Test-ADServiceAccount' 'OK' 'Server darf das Kennwort abrufen'
+        Add-Result -Check 'Test-ADServiceAccount' -Status 'OK' -Detail 'Server darf das Kennwort abrufen'
     }
     else {
-        Add-Result 'Test-ADServiceAccount' 'FEHLER' 'Server darf das Kennwort nicht abrufen (New-OwuiGmsa.ps1 -ComputerName)'
+        Add-Result -Check 'Test-ADServiceAccount' -Status 'FEHLER' -Detail 'Server darf das Kennwort nicht abrufen (New-OwuiGmsa.ps1 -ComputerName)'
     }
 }
 else {
-    Add-Result 'Test-ADServiceAccount' 'WARNUNG' 'Modul ActiveDirectory fehlt, nicht geprüft'
+    Add-Result -Check 'Test-ADServiceAccount' -Status 'WARNUNG' -Detail 'Modul ActiveDirectory fehlt, nicht geprüft'
 }
 if (Test-OwuiBatchLogonRight -Sid $gmsa.Sid) {
-    Add-Result 'Anmelden als Batchauftrag' 'OK' 'lokal vergeben'
+    Add-Result -Check 'Anmelden als Batchauftrag' -Status 'OK' -Detail 'lokal vergeben'
 }
 else {
-    Add-Result 'Anmelden als Batchauftrag' 'FEHLER' 'fehlt (Install-OwuiFolderSync.ps1 erneut ausführen bzw. GPO prüfen)'
+    Add-Result -Check 'Anmelden als Batchauftrag' -Status 'FEHLER' -Detail 'fehlt (Install-OwuiFolderSync.ps1 erneut ausführen bzw. GPO prüfen)'
 }
 
 # Programm und Konfiguration --------------------------------------------------
 if (Test-Path -LiteralPath $exe) {
-    Add-Result 'Programm' 'OK' ((& $exe --version) -join ' ')
+    Add-Result -Check 'Programm' -Status 'OK' -Detail ((& $exe --version) -join ' ')
 }
 else {
-    Add-Result 'Programm' 'FEHLER' "$exe fehlt"
+    Add-Result -Check 'Programm' -Status 'FEHLER' -Detail "$exe fehlt"
 }
 if (Test-Path -LiteralPath $configFile) {
     # Windows PowerShell 5.1 macht aus umgeleiteter Fehlerausgabe sonst einen Abbruch.
@@ -121,28 +121,28 @@ if (Test-Path -LiteralPath $configFile) {
     $validateOut = & $exe --config $configFile validate 2>&1 | ForEach-Object { "$_" }
     $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE -eq 0) {
-        Add-Result 'Konfiguration (validate)' 'OK' (($validateOut | Select-Object -First 1) -join '')
+        Add-Result -Check 'Konfiguration (validate)' -Status 'OK' -Detail (($validateOut | Select-Object -First 1) -join '')
     }
     else {
-        Add-Result 'Konfiguration (validate)' 'FEHLER' (($validateOut | Out-String).Trim())
+        Add-Result -Check 'Konfiguration (validate)' -Status 'FEHLER' -Detail (($validateOut | Out-String).Trim())
     }
     # api_key_file aus der Konfiguration lesen (einfacher Textvergleich genügt hier)
     $keyLine = Select-String -LiteralPath $configFile -Pattern '^\s*api_key_file:\s*(.+?)\s*(#.*)?$' | Select-Object -First 1
     if ($keyLine) {
         $keyFile = $keyLine.Matches[0].Groups[1].Value.Trim('"', "'")
         if (Test-Path -LiteralPath $keyFile) {
-            Add-Result 'API-Key-Datei' 'OK' $keyFile
+            Add-Result -Check 'API-Key-Datei' -Status 'OK' -Detail $keyFile
         }
         else {
-            Add-Result 'API-Key-Datei' 'FEHLER' "$keyFile fehlt (Set-OwuiApiKey.ps1)"
+            Add-Result -Check 'API-Key-Datei' -Status 'FEHLER' -Detail "$keyFile fehlt (Set-OwuiApiKey.ps1)"
         }
     }
     else {
-        Add-Result 'API-Key-Datei' 'WARNUNG' 'api_key_file nicht in config.yaml gefunden'
+        Add-Result -Check 'API-Key-Datei' -Status 'WARNUNG' -Detail 'api_key_file nicht in config.yaml gefunden'
     }
 }
 else {
-    Add-Result 'Konfiguration (validate)' 'FEHLER' "$configFile fehlt"
+    Add-Result -Check 'Konfiguration (validate)' -Status 'FEHLER' -Detail "$configFile fehlt"
 }
 
 # Rechte auf dem Datenordner (nur anzeigen) -----------------------------------
@@ -151,27 +151,27 @@ if (Test-Path -LiteralPath $DataDir) {
     $who = ($acl.Access | ForEach-Object { "$($_.IdentityReference): $($_.FileSystemRights)" }) -join '; '
     $status = 'OK'
     if (-not $acl.AreAccessRulesProtected) { $status = 'WARNUNG' }
-    Add-Result 'Rechte Datenordner' $status $who
+    Add-Result -Check 'Rechte Datenordner' -Status $status -Detail $who
 }
 
 # Ereignisquelle --------------------------------------------------------------
 if ([System.Diagnostics.EventLog]::SourceExists($defaults.EventSource)) {
-    Add-Result 'Ereignisquelle' 'OK' "$($defaults.EventSource) registriert"
+    Add-Result -Check 'Ereignisquelle' -Status 'OK' -Detail "$($defaults.EventSource) registriert"
     if ($TestEventLog) {
         Write-EventLog -LogName Application -Source $defaults.EventSource -EventId 1 -EntryType Information `
             -Message 'Testeintrag der Installation (Test-OwuiFolderSync.ps1). Kann ignoriert werden.'
-        Add-Result 'Ereignisprotokoll schreiben' 'OK' 'Testeintrag mit Ereignis-ID 1 im Anwendungsprotokoll'
+        Add-Result -Check 'Ereignisprotokoll schreiben' -Status 'OK' -Detail 'Testeintrag mit Ereignis-ID 1 im Anwendungsprotokoll'
     }
 }
 else {
-    Add-Result 'Ereignisquelle' 'FEHLER' 'nicht registriert (Install-OwuiFolderSync.ps1)'
+    Add-Result -Check 'Ereignisquelle' -Status 'FEHLER' -Detail 'nicht registriert (Install-OwuiFolderSync.ps1)'
 }
 
 # Geplante Aufgaben -----------------------------------------------------------
 foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     $task = Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $name -ErrorAction SilentlyContinue
     if (-not $task) {
-        Add-Result "Aufgabe $name" 'FEHLER' 'fehlt (Install-OwuiFolderSync.ps1)'
+        Add-Result -Check "Aufgabe $name" -Status 'FEHLER' -Detail 'fehlt (Install-OwuiFolderSync.ps1)'
         continue
     }
     $user = $task.Principal.UserId
@@ -193,12 +193,12 @@ foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     $status = 'OK'
     if (-not $sameUser) { $status = 'FEHLER'; $detail += ' (falsches Konto)' }
     elseif ($name -eq $defaults.RunTaskName -and $task.State -eq 'Disabled') { $status = 'WARNUNG'; $detail += ' (vor Inbetriebnahme mit -EnableTask einschalten)' }
-    Add-Result "Aufgabe $name" $status $detail
+    Add-Result -Check "Aufgabe $name" -Status $status -Detail $detail
 }
 
 # Optionale Läufe -------------------------------------------------------------
 if ($RunPlan) {
-    Invoke-TaskWithOutput $defaults.PlanTaskName 'letzter-plan.txt'
+    Invoke-TaskWithOutput -TaskName $defaults.PlanTaskName -OutputName 'letzter-plan.txt' -Minutes $TimeoutMinutes
 }
 if ($RunSync) {
     $task = Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.RunTaskName
@@ -207,7 +207,7 @@ if ($RunSync) {
         Enable-ScheduledTask -InputObject $task | Out-Null
     }
     try {
-        Invoke-TaskWithOutput $defaults.RunTaskName 'letzter-run.txt'
+        Invoke-TaskWithOutput -TaskName $defaults.RunTaskName -OutputName 'letzter-run.txt' -Minutes $TimeoutMinutes
     }
     finally {
         if ($wasDisabled) {
