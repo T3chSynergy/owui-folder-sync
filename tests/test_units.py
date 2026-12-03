@@ -429,12 +429,13 @@ def test_adopt_config_rules(tmp_path: Path) -> None:
     assert config.sources[0].adopt_for() == "id1"
     assert config.sources[1].adopt_for("eins") == "id2"
     assert config.sources[1].adopt_for("zwei") is None
-    for bad, text in [
+    cases: list[tuple[list[dict[str, Any]], str]] = [
         ([{**folder, "adopt": {"x": "id"}}], "keine Zuordnung"),
         ([{**sub, "adopt": "id"}], "Zuordnung Unterordner"),
         ([{**sub, "adopt": {"a": "id", "A": "id2"}}], "mehrfach"),
         ([{**folder, "adopt": "id"}, {**sub, "adopt": {"a": "id"}}], "mehrfach übernommen"),
-    ]:
+    ]
+    for bad, text in cases:
         with pytest.raises(ConfigError) as exc:
             make_config(tmp_path, bad)
         assert text in "\n".join(exc.value.errors)
