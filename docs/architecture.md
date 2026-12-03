@@ -206,6 +206,71 @@ Jeder Quellordner hat einen stabilen Schlüssel: den normalisierten UNC-Pfad
 - Name und Beschreibung werden wie die Rechte deklarativ gesetzt: Ändert sich
   `name` in der Konfiguration, wird die Sammlung umbenannt, nicht neu angelegt.
 
+### Vorhandene Sammlungen übernehmen
+
+Gibt es für einen Ordner schon eine von Hand gepflegte Sammlung, kann das Tool
+sie übernehmen, statt eine neue anzulegen. Dazu bekommt der Eintrag `adopt` mit
+der ID der Sammlung (zu sehen in der Adresse der Sammlung in Open WebUI,
+`…/workspace/knowledge/<ID>`):
+
+```yaml
+  - name: "Vertrieb – Handbuch"
+    path: \\fs01\Vertrieb\Handbuch
+    mode: folder
+    read_groups: ["OWUI-KB-Vertrieb"]
+    adopt: "3f0c…-ID-der-Sammlung"
+
+  - name: "Technik – {subfolder}"
+    path: \\fs01\Technik\Doku
+    mode: subfolders
+    read_groups: ["OWUI-KB-Technik"]
+    adopt:                       # Unterordner → ID (ohne Groß-/Kleinschreibung)
+      Anlage-A: "8b21…"
+      Anlage-B: "c94e…"
+```
+
+Ablauf:
+
+1. `owui-folder-sync plan` zeigt je übernommener Sammlung, was sich ändert:
+   bisheriger und künftiger Name, welche Rechte entfallen und welche neu
+   dazukommen, wie viele Dateien neu, geändert, gelöscht oder unverändert sind,
+   welche Dateien an anderer Stelle neu hochgeladen werden und die Namen der
+   Dateien, die entfernt würden.
+2. Der erste `run` setzt Name, Beschreibung (mit Markierung) und Rechte aus der
+   Konfiguration und gleicht den Inhalt an. Ab dann ist die Sammlung eine
+   normale, verwaltete Sammlung; `adopt` darf stehen bleiben oder entfernt
+   werden.
+
+Was mit den vorhandenen Dateien passiert (geprüft mit Open WebUI 0.13.5 und
+oikb 0.6.1): Open WebUI vergleicht über **Ordner innerhalb der Sammlung,
+Dateiname und SHA-256 des Inhalts**. Beim normalen Hochladen in der Oberfläche
+speichert Open WebUI diesen Hash bereits.
+
+| Datei in der Sammlung | Ergebnis |
+| --- | --- |
+| gleicher Name, gleicher Inhalt, gleicher Ordner wie auf dem Fileserver | bleibt, wird **nicht** neu hochgeladen |
+| gleicher Name und Ordner, anderer Inhalt (oder ohne Hash, z. B. aus alten Versionen) | wird einmal ersetzt |
+| gleicher Name, aber anderer Ordner (typisch: in der Oberfläche flach hochgeladen, auf dem Fileserver in Unterordnern) | wird entfernt und am richtigen Ort neu hochgeladen |
+| gibt es auf dem Fileserver nicht (oder fällt aus dem Filter) | wird entfernt |
+
+Danach spiegelt die Sammlung den Ordner: Was nur in der Sammlung lag, ist weg.
+
+Weitere Regeln:
+
+- Der **Löschschutz** gilt auch bei der Übernahme. Er zählt nur Dateien, die
+  wirklich verschwinden; eine Datei, die unter gleichem Namen an anderer Stelle
+  neu hochgeladen wird, zählt nicht als Löschung. Sperrt er, werden Name und
+  Rechte trotzdem übernommen, die Dateien bleiben unverändert. Freigabe wie
+  sonst mit `run --source <Name> --allow-mass-delete`.
+- Gehört die Sammlung schon zu einem anderen Quellordner (andere Markierung),
+  oder gibt es die ID nicht, wird nichts übernommen und ein Fehler gemeldet.
+- Nennt `adopt` einen Unterordner, den es nicht gibt, meldet der Lauf eine
+  Warnung.
+- **Besitzer** bleibt, wer die Sammlung angelegt hat (die API kann den
+  Besitzer nicht ändern). Dieses Konto behält damit Schreibzugriff. Soll nur
+  noch der Sync schreiben, die Sammlung besser neu anlegen lassen oder den
+  Besitzer bitten, nichts mehr von Hand zu ändern.
+
 ### Rechte
 
 - Besitzer aller Sammlungen ist ein eigenes **Open-WebUI-Dienstkonto mit
@@ -295,7 +360,10 @@ ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
       - Mehr als `max_delete_ratio` der vorhandenen Dateien würden gelöscht und
         mindestens `delete_guard_min_files` Dateien → überspringen, Alarm. Die
         Mindestanzahl verhindert, dass kleine Sammlungen bei jeder Aufräumaktion
-        gesperrt werden (2 von 4 Dateien wären schon 50 %).
+        gesperrt werden (2 von 4 Dateien wären schon 50 %). Als gelöscht zählt
+        nur, was wirklich verschwindet: Wird eine Datei unter gleichem Namen an
+        anderer Stelle neu hochgeladen (z. B. weil ein Unterordner umbenannt
+        wurde), ist das keine Löschung.
    4. **Sync** mit oikb und genau dieser Dateiliste.
 6. **Zustand** speichern, **Zusammenfassung** schreiben und mit passendem
    Exit-Code beenden.

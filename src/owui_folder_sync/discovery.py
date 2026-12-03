@@ -32,6 +32,8 @@ class Target:
     path: str
     name: str
     settings: SyncSettings
+    adopt_id: str | None = None
+    """ID einer vorhandenen Sammlung, die übernommen werden soll (``adopt``)."""
 
     @property
     def key(self) -> str:
@@ -52,6 +54,8 @@ class Unreachable:
 class Discovery:
     targets: list[Target] = field(default_factory=list)
     unreachable: list[Unreachable] = field(default_factory=list)
+    unknown_adopt: list[tuple[Source, str]] = field(default_factory=list)
+    """``adopt``-Einträge für Unterordner, die es nicht gibt."""
 
 
 def _join(base: str, child: str) -> str:
@@ -71,7 +75,9 @@ def discover(config: Config) -> Discovery:
                 )
                 continue
             if src.mode is Mode.FOLDER:
-                result.targets.append(Target(src, src.path, src.collection_name(), settings))
+                result.targets.append(
+                    Target(src, src.path, src.collection_name(), settings, src.adopt_for())
+                )
                 continue
             children = sorted(
                 (c for c in root.iterdir() if c.is_dir()), key=lambda c: c.name.lower()
@@ -88,6 +94,10 @@ def discover(config: Config) -> Discovery:
                     _join(src.path, child.name),
                     src.collection_name(child.name),
                     settings,
+                    src.adopt_for(child.name),
                 )
             )
+        if isinstance(src.adopt, dict):
+            found = {c.name.lower() for c in children}
+            result.unknown_adopt += [(src, k) for k in src.adopt if k.lower() not in found]
     return result

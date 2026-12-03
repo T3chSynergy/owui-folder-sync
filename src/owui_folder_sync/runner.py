@@ -17,7 +17,13 @@ from owui_folder_sync.config import Config
 from owui_folder_sync.discovery import Discovery, Target, discover
 from owui_folder_sync.exitcodes import ExitCode
 from owui_folder_sync.owui import OpenWebUI, OpenWebUIError
-from owui_folder_sync.reconcile import CollectionAction, ReconcilePlan, apply_plan, build_plan
+from owui_folder_sync.reconcile import (
+    CollectionAction,
+    ReconcilePlan,
+    apply_plan,
+    build_plan,
+    describe_grants,
+)
 from owui_folder_sync.state import State
 from owui_folder_sync.sync import (
     Preview,
@@ -167,28 +173,36 @@ class Runner:
                 apply_plan(plan, owui, state, self.today)
                 state.save(state_file)
 
-            for name in plan.groups.to_create:
-                log.info("Gruppe %r würde angelegt", name)
-            for name in plan.groups.without_members:
-                log.info("Gruppe %r hat noch keine Mitglieder (noch niemand angemeldet?)", name)
-            for name in plan.duplicate_names:
-                log.warning("Sammlungsname %r kommt mehrfach vor", name)
-            for orphan in plan.orphans:
-                if orphan.since is None and not options.dry_run:
-                    continue  # Markieren fehlgeschlagen, bereits protokolliert
-                since = orphan.since or self.today
-                self._alert(
-                    Severity.WARNING,
-                    EventId.ORPHANED,
-                    f"Sammlung ist verwaist (seit {since}), Quellordner fehlt. "
-                    "Nicht gelöscht; bei Bedarf von Hand in Open WebUI löschen",
-                    orphan.kb.name,
-                )
-
+            self._log_plan_notes(plan, discovery, options)
             for action in plan.collections:
                 report.collections.append(self._sync_one(action, oikb, options))
             if not options.dry_run:
                 state.save(state_file)
+
+    def _log_plan_notes(self, plan: ReconcilePlan, discovery: Discovery, options: Options) -> None:
+        for name in plan.groups.to_create:
+            log.info("Gruppe %r würde angelegt", name)
+        for name in plan.groups.without_members:
+            log.info("Gruppe %r hat noch keine Mitglieder (noch niemand angemeldet?)", name)
+        for name in plan.duplicate_names:
+            log.warning("Sammlungsname %r kommt mehrfach vor", name)
+        for src, sub in discovery.unknown_adopt:
+            log.warning(
+                "'adopt' nennt den Unterordner %r, den es nicht gibt",
+                sub,
+                extra={"collection": src.name},
+            )
+        for orphan in plan.orphans:
+            if orphan.since is None and not options.dry_run:
+                continue  # Markieren fehlgeschlagen, bereits protokolliert
+            since = orphan.since or self.today
+            self._alert(
+                Severity.WARNING,
+                EventId.ORPHANED,
+                f"Sammlung ist verwaist (seit {since}), Quellordner fehlt. "
+                "Nicht gelöscht; bei Bedarf von Hand in Open WebUI löschen",
+                orphan.kb.name,
+            )
 
     def _sync_one(
         self, action: CollectionAction, oikb: OikbClient, options: Options
@@ -276,8 +290,10 @@ class Runner:
             report.discovery and report.discovery.unreachable
         ):
             return ExitCode.PARTIAL_FAILURE
-        if any(c.has_warnings for c in report.collections) or (
-            report.plan and (report.plan.orphans or report.plan.duplicate_names)
+        if (
+            any(c.has_warnings for c in report.collections)
+            or (report.plan and (report.plan.orphans or report.plan.duplicate_names))
+            or (report.discovery and report.discovery.unknown_adopt)
         ):
             return ExitCode.WARNINGS
         return ExitCode.OK
@@ -324,7 +340,7 @@ def _oikb_client(
 # --------------------------------------------------------------------------- #
 
 
-def print_report(report: Report, out: TextIO) -> None:  # noqa: PLR0912
+def print_report(report: Report, out: TextIO) -> None:
     title = "Plan (Probelauf, nichts wurde geändert)" if report.dry_run else "Zusammenfassung"
     print(title, file=out)
     print("=" * len(title), file=out)
@@ -337,39 +353,10 @@ def print_report(report: Report, out: TextIO) -> None:  # noqa: PLR0912
         what = "Würde Gruppen anlegen" if report.dry_run else "Gruppen nicht angelegt (Fehler)"
         print(f"{what}: {', '.join(plan.groups.to_create)}", file=out)
     for c in report.collections:
-        a = c.action
-        flags = []
-        if a.create:
-            flags.append("neu" if report.dry_run else "angelegt")
-        if a.reappeared:
-            flags.append("wieder da")
-        elif a.update_meta:
-            flags.append("Name/Beschreibung")
-        if a.grants_change and not a.create:
-            flags.append("Rechte")
-        head = f"- {c.target.name}" + (f" [{', '.join(flags)}]" if flags else "")
-        print(head, file=out)
-        if c.status is Status.FAILED:
-            print(f"    FEHLER: {c.message}", file=out)
-        elif c.status is Status.BLOCKED:
-            print(f"    GESPERRT (Löschschutz): {c.message}", file=out)
-        if c.outcome:
-            o = c.outcome
-            print(
-                f"    Dateien: +{o.added} ~{o.modified} -{o.deleted}, {o.unchanged} unverändert",
-                file=out,
-            )
-        elif c.preview:
-            p = c.preview
-            print(
-                f"    Dateien: +{p.added} ~{p.modified} -{p.deleted}, {p.unchanged} unverändert",
-                file=out,
-            )
-        if c.skipped_type:
-            print(f"    {c.skipped_type} Datei(en) nicht in der Positivliste (include)", file=out)
-        if c.skipped_size:
-            print(f"    {len(c.skipped_size)} Datei(en) über dem Größenlimit", file=out)
+        _print_collection(c, report, out)
     if report.discovery:
+        for src, sub in report.discovery.unknown_adopt:
+            print(f"- {src.name}: 'adopt' nennt unbekannten Unterordner {sub!r}", file=out)
         for u in report.discovery.unreachable:
             print(f"- {u.source.name}: ÜBERSPRUNGEN, {u.reason}", file=out)
     if plan:
@@ -383,3 +370,76 @@ def print_report(report: Report, out: TextIO) -> None:  # noqa: PLR0912
                 file=out,
             )
     print(f"Exit-Code: {int(report.exit_code)}", file=out)
+
+
+def _print_details(c: CollectionReport, plan: ReconcilePlan | None, out: TextIO) -> None:
+    """Bei Übernahme und Rechteänderung zeigen, was sich genau ändert."""
+    a, kb = c.action, c.action.kb
+    if kb is None:
+        return
+    if a.adopt:
+        print(f"    Vorhandene Sammlung {kb.id}, bisher {kb.name!r}", file=out)
+        if kb.name != c.target.name:
+            print(f"    Name: {kb.name!r} → {c.target.name!r}", file=out)
+        print("    Beschreibung: wird aus der Konfiguration gesetzt (mit Markierung)", file=out)
+    if a.grants_change:
+        names = plan.group_names if plan else {}
+        if a.grants is None:  # Gruppen werden erst angelegt
+            removed = describe_grants(kb.grants, names)
+            added = [f"Gruppe {g!r} lesen" for g in c.target.source.read_groups]
+        else:
+            removed = describe_grants(kb.grants - a.grants, names)
+            added = describe_grants(a.grants - kb.grants, names)
+        if removed:
+            print(f"    Rechte entfallen: {', '.join(removed)}", file=out)
+        if added:
+            print(f"    Rechte neu: {', '.join(added)}", file=out)
+
+
+def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:  # noqa: PLR0912
+    plan = report.plan
+    a = c.action
+    flags = []
+    if a.create:
+        flags.append("neu" if report.dry_run else "angelegt")
+    if a.adopt:
+        flags.append("übernehmen" if report.dry_run else "übernommen")
+    elif a.reappeared:
+        flags.append("wieder da")
+    elif a.update_meta:
+        flags.append("Name/Beschreibung")
+    if a.grants_change and not a.create:
+        flags.append("Rechte")
+    head = f"- {c.target.name}" + (f" [{', '.join(flags)}]" if flags else "")
+    print(head, file=out)
+    _print_details(c, plan, out)
+    if c.status is Status.FAILED:
+        print(f"    FEHLER: {c.message}", file=out)
+    elif c.status is Status.BLOCKED:
+        print(f"    GESPERRT (Löschschutz): {c.message}", file=out)
+    if c.outcome:
+        o = c.outcome
+        print(
+            f"    Dateien: +{o.added} ~{o.modified} -{o.deleted}, {o.unchanged} unverändert",
+            file=out,
+        )
+    elif c.preview:
+        p = c.preview
+        print(
+            f"    Dateien: +{p.added} ~{p.modified} -{p.deleted}, {p.unchanged} unverändert",
+            file=out,
+        )
+    if c.preview and c.preview.moved:
+        print(
+            f"    davon {c.preview.moved} Datei(en) an anderer Stelle (Unterordner) "
+            "neu hochgeladen",
+            file=out,
+        )
+    if c.preview and c.preview.removed_names and (report.dry_run or c.action.adopt):
+        names = c.preview.removed_names
+        more = f" … (+{len(names) - 10})" if len(names) > 10 else ""
+        print(f"    Entfernt: {', '.join(names[:10])}{more}", file=out)
+    if c.skipped_type:
+        print(f"    {c.skipped_type} Datei(en) nicht in der Positivliste (include)", file=out)
+    if c.skipped_size:
+        print(f"    {len(c.skipped_size)} Datei(en) über dem Größenlimit", file=out)

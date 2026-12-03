@@ -119,6 +119,8 @@ class CollectionAction:
     target: Target
     kb: Knowledge | None = None
     create: bool = False
+    adopt: bool = False
+    """Vorhandene Sammlung ohne Markierung wird übernommen (``adopt``)."""
     update_meta: bool = False
     reappeared: bool = False
     grants: frozenset[Grant] | None = None
@@ -144,12 +146,72 @@ class ReconcilePlan:
     collections: list[CollectionAction]
     orphans: list[OrphanAction]
     duplicate_names: list[str]
+    group_names: dict[str, str] = field(default_factory=dict)
+    """Gruppen-ID → Name, um Rechte lesbar anzuzeigen."""
+
+
+def describe_grants(grants: Iterable[Grant], group_names: dict[str, str]) -> list[str]:
+    """Rechte lesbar machen, z. B. ``Gruppe 'OWUI-KB-Vertrieb' lesen``."""
+    out = []
+    for g in sorted(grants, key=lambda x: (x.principal_type, x.principal_id, x.permission)):
+        right = "lesen" if g.permission == "read" else "schreiben"
+        if g.principal_type == "group":
+            who = f"Gruppe {group_names.get(g.principal_id, g.principal_id)!r}"
+        elif g.principal_id == "*":
+            who = "alle Benutzer"
+        else:
+            who = f"Benutzer {g.principal_id}"
+        out.append(f"{who} {right}")
+    return out
+
+
+def _adopt(action: CollectionAction, kb_by_id: dict[str, Knowledge]) -> None:
+    """Vorhandene Sammlung für ``adopt`` prüfen und übernehmen."""
+    target = action.target
+    kb = kb_by_id.get(target.adopt_id or "")
+    if kb is None:
+        action.error = (
+            f"Zu übernehmende Sammlung {target.adopt_id!r} gibt es in Open WebUI nicht "
+            "(ID falsch, oder Sammlung gelöscht? Dann 'adopt' aus der Konfiguration entfernen)"
+        )
+    elif (other := marker_of(kb.description)) is not None and other != target.hash:
+        action.error = (
+            f"Sammlung {kb.name!r} ({kb.id}) gehört schon zu einem anderen Quellordner "
+            f"({marker(other)}) und kann nicht übernommen werden"
+        )
+    else:
+        action.kb = kb
+        action.adopt = True
 
 
 def _desired_grants(target: Target, groups: GroupResolution) -> frozenset[Grant] | None:
     if any(g not in groups.ids for g in target.source.read_groups):
         return None
     return read_grants([groups.ids[g] for g in target.source.read_groups])
+
+
+def _find_orphans(
+    managed: dict[str, list[Knowledge]],
+    all_targets: list[Target],
+    unreachable: list[Unreachable],
+    state: State,
+) -> list[OrphanAction]:
+    orphans: list[OrphanAction] = []
+    desired = {t.hash for t in all_targets}
+    unreachable_keys = [u.source.key for u in unreachable]
+    state_by_id = state.by_kb_id()
+    for h, kbs in sorted(managed.items()):
+        if h in desired:
+            continue
+        for kb in kbs:
+            known = state_by_id.get(kb.id)
+            if unreachable_keys and (
+                known is None or any(is_same_or_inside(known[0], root) for root in unreachable_keys)
+            ):
+                # Share nicht erreichbar: lieber nicht als verwaist markieren.
+                continue
+            orphans.append(OrphanAction(kb, orphaned_since(kb.description)))
+    return orphans
 
 
 def build_plan(  # noqa: PLR0912, PLR0913
@@ -209,6 +271,10 @@ def build_plan(  # noqa: PLR0912, PLR0913
                 "bitte überzählige in Open WebUI löschen"
             )
             continue
+        elif target.adopt_id:
+            _adopt(action, kb_by_id)
+            if action.error:
+                continue
         else:
             action.create = True
 
@@ -220,30 +286,14 @@ def build_plan(  # noqa: PLR0912, PLR0913
             )
             action.grants_change = action.grants is None or action.kb.grants != action.grants
 
-    orphans: list[OrphanAction] = []
-    if handle_orphans:
-        desired = {t.hash for t in all_targets}
-        unreachable_keys = [u.source.key for u in unreachable]
-        state_by_id = state.by_kb_id()
-        for h, kbs in sorted(managed.items()):
-            if h in desired:
-                continue
-            for kb in kbs:
-                known = state_by_id.get(kb.id)
-                if unreachable_keys and (
-                    known is None
-                    or any(is_same_or_inside(known[0], root) for root in unreachable_keys)
-                ):
-                    # Share nicht erreichbar: lieber nicht als verwaist markieren.
-                    continue
-                orphans.append(OrphanAction(kb, orphaned_since(kb.description)))
+    orphans = _find_orphans(managed, all_targets, unreachable, state) if handle_orphans else []
 
     seen: dict[str, int] = {}
     for t in all_targets:
         seen[t.name.lower()] = seen.get(t.name.lower(), 0) + 1
     duplicates = sorted(t.name for t in all_targets if seen[t.name.lower()] > 1)
 
-    return ReconcilePlan(resolution, actions, orphans, duplicates)
+    return ReconcilePlan(resolution, actions, orphans, duplicates, {g.id: g.name for g in groups})
 
 
 # --------------------------------------------------------------------------- #
@@ -272,7 +322,14 @@ def _apply_collection(
         else:
             if action.update_meta:
                 client.update_knowledge(action.kb.id, target.name, describe(target))
-                if action.reappeared:
+                if action.adopt:
+                    log.info(
+                        "Vorhandene Sammlung %s übernommen (bisher %r)",
+                        action.kb.id,
+                        action.kb.name,
+                        extra=extra,
+                    )
+                elif action.reappeared:
                     log.info(
                         "Quellordner ist wieder da, Markierung „verwaist“ entfernt", extra=extra
                     )
@@ -299,6 +356,7 @@ def apply_plan(plan: ReconcilePlan, client: OpenWebUI, state: State, today: str)
             plan.groups.errors[name] = f"Gruppe {name!r} konnte nicht angelegt werden: {exc}"
             continue
         plan.groups.ids[name] = group.id
+        plan.group_names[group.id] = name
         log.info("Gruppe %r angelegt (noch ohne Mitglieder)", name)
     plan.groups.to_create = [n for n in plan.groups.to_create if n not in plan.groups.ids]
 

@@ -413,3 +413,56 @@ def test_multi_alerter_survives_broken_channel() -> None:
     recorder = RecordingAlerter()
     MultiAlerter(Broken(), recorder).send(Alert(Severity.INFO, EventId.RUN_OK, "ok"))
     assert len(recorder.alerts) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Übernahme vorhandener Sammlungen (adopt)
+# --------------------------------------------------------------------------- #
+
+
+def test_adopt_config_rules(tmp_path: Path) -> None:
+    from owui_folder_sync.config import ConfigError  # noqa: PLC0415
+
+    folder = {"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["G"]}
+    sub = {"name": "S – {subfolder}", "path": "/x/s", "mode": "subfolders", "read_groups": ["G"]}
+    config = make_config(tmp_path, [{**folder, "adopt": "id1"}, {**sub, "adopt": {"Eins": "id2"}}])
+    assert config.sources[0].adopt_for() == "id1"
+    assert config.sources[1].adopt_for("eins") == "id2"
+    assert config.sources[1].adopt_for("zwei") is None
+    for bad, text in [
+        ([{**folder, "adopt": {"x": "id"}}], "keine Zuordnung"),
+        ([{**sub, "adopt": "id"}], "Zuordnung Unterordner"),
+        ([{**sub, "adopt": {"a": "id", "A": "id2"}}], "mehrfach"),
+        ([{**folder, "adopt": "id"}, {**sub, "adopt": {"a": "id"}}], "mehrfach übernommen"),
+    ]:
+        with pytest.raises(ConfigError) as exc:
+            make_config(tmp_path, bad)
+        assert text in "\n".join(exc.value.errors)
+
+
+def test_plan_adopts_unmarked_collection(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [{"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["G"], "adopt": "hand"}],
+    )
+    target = Target(config.sources[0], "/x/a", "A", SETTINGS, "hand")
+    hand = Knowledge("hand", "Alt", "von Hand", frozenset())
+    plan = build_plan(
+        config,
+        State(),
+        targets=[target],
+        all_targets=[target],
+        unreachable=[],
+        groups=[Group("g", "G")],
+        knowledge=[hand],
+        handle_orphans=True,
+    )
+    action = plan.collections[0]
+    assert action.adopt and not action.create
+    assert action.update_meta and action.grants_change
+
+
+def test_delete_guard_ignores_moved_files() -> None:
+    moved = Preview(added=6, modified=0, deleted=6, unchanged=0, moved=6)
+    assert moved.removed == 0
+    assert check_delete_guard(moved, 6, SETTINGS) is None
