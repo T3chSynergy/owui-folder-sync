@@ -21,13 +21,23 @@
                    einmal von Hand. Ist sie noch deaktiviert, wird sie dafür kurz
                    aktiviert und danach wieder deaktiviert.
 
+.PARAMETER GmsaAccount
+    Das gMSA, z. B. "FIRMA\gmsa-owuisync$".
+
+.PARAMETER ServiceAccount
+    Nur für Tests: Name des normalen Kontos, das bei der Installation mit
+    -ServiceAccountCredential angegeben wurde (z. B. ".\owui-svc").
+
 .EXAMPLE
     .\Test-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$' -TestEventLog -RunPlan
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Gmsa')]
 param(
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Gmsa')]
     [string] $GmsaAccount,
+
+    [Parameter(Mandatory, ParameterSetName = 'Konto')]
+    [string] $ServiceAccount,
 
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
@@ -64,7 +74,7 @@ function Get-ExitCodeText([int] $Code) {
 }
 
 function Invoke-TaskWithOutput([string] $TaskName, [string] $OutputName, [int] $Minutes) {
-    Write-OwuiStep "Aufgabe '$($defaults.TaskPath)$TaskName' starten (unter dem gMSA)"
+    Write-OwuiStep "Aufgabe '$($defaults.TaskPath)$TaskName' starten (unter dem Dienstkonto)"
     $code = Invoke-OwuiTaskAndWait -TaskPath $defaults.TaskPath -TaskName $TaskName -TimeoutSeconds ($Minutes * 60)
     $out = Join-Path $DataDir "logs\$OutputName"
     if (Test-Path -LiteralPath $out) {
@@ -79,29 +89,42 @@ function Invoke-TaskWithOutput([string] $TaskName, [string] $OutputName, [int] $
 $exe = Join-Path $InstallDir 'venv\Scripts\owui-folder-sync.exe'
 $configFile = Join-Path $DataDir 'config.yaml'
 
-# gMSA ------------------------------------------------------------------------
-try {
-    $gmsa = Resolve-OwuiGmsa -Name $GmsaAccount
-    Add-Result -Check 'gMSA im AD' -Status 'OK' -Detail "$($gmsa.Account) ($($gmsa.Sid.Value))"
-}
-catch {
-    Add-Result -Check 'gMSA im AD' -Status 'FEHLER' -Detail $_.Exception.Message
-    $results | Format-Table -AutoSize -Wrap
-    exit 1
-}
-if (Get-Module -ListAvailable -Name ActiveDirectory) {
-    Import-Module ActiveDirectory
-    if (Test-ADServiceAccount -Identity $gmsa.SamAccountName.TrimEnd('$')) {
-        Add-Result -Check 'Test-ADServiceAccount' -Status 'OK' -Detail 'Server darf das Kennwort abrufen'
+# Dienstkonto ------------------------------------------------------------------
+if ($PSCmdlet.ParameterSetName -eq 'Konto') {
+    try {
+        $svc = Resolve-OwuiPasswordAccount -Name $ServiceAccount
+        Add-Result -Check 'Dienstkonto' -Status 'WARNUNG' -Detail "$($svc.Account) ($($svc.Sid.Value)), Konto mit Kennwort statt gMSA (nur für Tests)"
     }
-    else {
-        Add-Result -Check 'Test-ADServiceAccount' -Status 'FEHLER' -Detail 'Server darf das Kennwort nicht abrufen (New-OwuiGmsa.ps1 -ComputerName)'
+    catch {
+        Add-Result -Check 'Dienstkonto' -Status 'FEHLER' -Detail $_.Exception.Message
+        $results | Format-Table -AutoSize -Wrap
+        exit 1
     }
 }
 else {
-    Add-Result -Check 'Test-ADServiceAccount' -Status 'WARNUNG' -Detail 'Modul ActiveDirectory fehlt, nicht geprüft'
+    try {
+        $svc = Resolve-OwuiGmsa -Name $GmsaAccount
+        Add-Result -Check 'gMSA im AD' -Status 'OK' -Detail "$($svc.Account) ($($svc.Sid.Value))"
+    }
+    catch {
+        Add-Result -Check 'gMSA im AD' -Status 'FEHLER' -Detail $_.Exception.Message
+        $results | Format-Table -AutoSize -Wrap
+        exit 1
+    }
+    if (Get-Module -ListAvailable -Name ActiveDirectory) {
+        Import-Module ActiveDirectory
+        if (Test-ADServiceAccount -Identity $svc.SamAccountName.TrimEnd('$')) {
+            Add-Result -Check 'Test-ADServiceAccount' -Status 'OK' -Detail 'Server darf das Kennwort abrufen'
+        }
+        else {
+            Add-Result -Check 'Test-ADServiceAccount' -Status 'FEHLER' -Detail 'Server darf das Kennwort nicht abrufen (New-OwuiGmsa.ps1 -ComputerName)'
+        }
+    }
+    else {
+        Add-Result -Check 'Test-ADServiceAccount' -Status 'WARNUNG' -Detail 'Modul ActiveDirectory fehlt, nicht geprüft'
+    }
 }
-if (Test-OwuiBatchLogonRight -Sid $gmsa.Sid) {
+if (Test-OwuiBatchLogonRight -Sid $svc.Sid) {
     Add-Result -Check 'Anmelden als Batchauftrag' -Status 'OK' -Detail 'lokal vergeben'
 }
 else {
@@ -178,7 +201,7 @@ foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     $sameUser = $false
     try {
         $sid = (New-Object System.Security.Principal.NTAccount $user).Translate([System.Security.Principal.SecurityIdentifier])
-        $sameUser = $sid -eq $gmsa.Sid
+        $sameUser = $sid -eq $svc.Sid
     }
     catch {
         $sameUser = $false

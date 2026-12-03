@@ -35,6 +35,15 @@
 .PARAMETER GmsaAccount
     Das gMSA, z. B. "FIRMA\gmsa-owuisync$".
 
+.PARAMETER ServiceAccountCredential
+    Nur für Tests: normales Konto mit Kennwort statt des gMSA (siehe
+    Install-OwuiFolderSync.ps1). Die einmalige Aufgabe läuft dann unter diesem
+    Konto, der Key ist mit dessen DPAPI-Schlüssel verschlüsselt.
+
+.PARAMETER ApiKey
+    Optional: der API-Key als SecureString, für eine Installation ohne Rückfrage
+    (z. B. aus einem Tresor). Ohne Angabe fragt das Skript verdeckt danach.
+
 .PARAMETER Scope
     CurrentUser (Vorgabe) oder LocalMachine, siehe oben.
 
@@ -53,18 +62,29 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Admin')]
     [string] $GmsaAccount,
 
+    [Parameter(Mandatory, ParameterSetName = 'Konto')]
+    [System.Management.Automation.PSCredential] $ServiceAccountCredential,
+
     [Parameter(ParameterSetName = 'Admin')]
+    [Parameter(ParameterSetName = 'Konto')]
     [ValidateSet('CurrentUser', 'LocalMachine')]
     [string] $Scope = 'CurrentUser',
 
     [Parameter(ParameterSetName = 'Admin')]
+    [Parameter(ParameterSetName = 'Konto')]
+    [securestring] $ApiKey,
+
+    [Parameter(ParameterSetName = 'Admin')]
+    [Parameter(ParameterSetName = 'Konto')]
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
     [Parameter(ParameterSetName = 'Admin')]
+    [Parameter(ParameterSetName = 'Konto')]
     [Parameter(ParameterSetName = 'Import')]
     [string] $DataDir = (Join-Path $env:ProgramData 'owui-folder-sync'),
 
     [Parameter(ParameterSetName = 'Admin')]
+    [Parameter(ParameterSetName = 'Konto')]
     [Parameter(ParameterSetName = 'Import')]
     [string] $KeyFile = (Join-Path $env:ProgramData 'owui-folder-sync\api-key.dpapi'),
 
@@ -127,7 +147,13 @@ if ($PSCmdlet.ParameterSetName -eq 'Import') {
 Import-Module (Join-Path $PSScriptRoot 'OwuiFolderSync.Deploy.psm1') -Force
 Assert-OwuiAdministrator
 $defaults = Get-OwuiDefault
-$gmsa = Resolve-OwuiGmsa -Name $GmsaAccount
+if ($PSCmdlet.ParameterSetName -eq 'Konto') {
+    $svc = Resolve-OwuiPasswordAccount -Name $ServiceAccountCredential.UserName
+    $svc.Credential = $ServiceAccountCredential
+}
+else {
+    $svc = Resolve-OwuiGmsa -Name $GmsaAccount
+}
 
 if (-not (Test-Path -LiteralPath $DataDir)) {
     throw "$DataDir fehlt. Bitte zuerst Install-OwuiFolderSync.ps1 ausführen."
@@ -137,9 +163,14 @@ if (-not (Test-Path -LiteralPath $keyDir)) {
     throw "Der Ordner $keyDir fehlt."
 }
 
-Write-OwuiStep 'API-Key eingeben'
-Write-OwuiInfo 'API-Key des Open-WebUI-Dienstkontos (Einstellungen > Konto > API-Schlüssel).'
-$secure = Read-Host -Prompt '    API-Key' -AsSecureString
+if ($ApiKey) {
+    $secure = $ApiKey
+}
+else {
+    Write-OwuiStep 'API-Key eingeben'
+    Write-OwuiInfo 'API-Key des Open-WebUI-Dienstkontos (Einstellungen > Konto > API-Schlüssel).'
+    $secure = Read-Host -Prompt '    API-Key' -AsSecureString
+}
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 $plain = $null
 try {
@@ -157,7 +188,7 @@ finally {
 
 function Save-KeyForGmsa([string] $ProgramDir) {
     # CurrentUser-Weg: Übergabedatei + einmalige Aufgabe unter dem gMSA
-    Write-OwuiStep "API-Key mit DPAPI für $($gmsa.Account) speichern"
+    Write-OwuiStep "API-Key mit DPAPI für $($svc.Account) speichern"
     $selfScript = Join-Path $ProgramDir 'app\deploy\windows\Set-OwuiApiKey.ps1'
     if (-not (Test-Path -LiteralPath $selfScript)) {
         throw "$selfScript fehlt. Bitte zuerst Install-OwuiFolderSync.ps1 ausführen."
@@ -168,12 +199,12 @@ function Save-KeyForGmsa([string] $ProgramDir) {
     try {
         # Übergabedatei: leer anlegen, Rechte setzen, erst dann den Inhalt schreiben.
         [System.IO.File]::WriteAllBytes($transfer, [byte[]]@())
-        Set-OwuiAcl -Path $transfer -GmsaSid $gmsa.Sid -GmsaRights Read
+        Set-OwuiAcl -Path $transfer -AccountSid $svc.Sid -AccountRights Read
         [System.IO.File]::WriteAllBytes($transfer, $protectedData::Protect($plain, $null, $scopeMachine))
         Remove-Item -LiteralPath $status -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $KeyFile) {
             # Eine vorhandene Datei (z. B. aus -Scope LocalMachine, nur lesbar) muss das gMSA ersetzen dürfen.
-            Set-OwuiAcl -Path $KeyFile -GmsaSid $gmsa.Sid -GmsaRights Modify
+            Set-OwuiAcl -Path $KeyFile -AccountSid $svc.Sid -AccountRights Modify
         }
 
         $arguments = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -ImportTransferFile "{1}" -KeyFile "{2}" -DataDir "{3}"' -f
@@ -181,8 +212,8 @@ function Save-KeyForGmsa([string] $ProgramDir) {
         $action = New-ScheduledTaskAction -Execute (Get-OwuiPowerShellExe) -Argument $arguments -WorkingDirectory $DataDir
         $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 10) `
             -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-        Register-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $taskName -Action $action `
-            -Principal (New-OwuiTaskPrincipal -Account $gmsa.Account) -Settings $settings -Force | Out-Null
+        Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $taskName -Account $svc `
+            -Action $action -Settings $settings
 
         $result = Invoke-OwuiTaskAndWait -TaskPath $defaults.TaskPath -TaskName $taskName -TimeoutSeconds 300
         $statusText = Get-Content -LiteralPath $status -Raw -ErrorAction SilentlyContinue
@@ -191,7 +222,7 @@ function Save-KeyForGmsa([string] $ProgramDir) {
                 $statusText = ('keine Statusdatei. Häufige Ursachen: gMSA fehlt das Recht "Anmelden als Batchauftrag", ' +
                     'Server darf das gMSA-Kennwort nicht abrufen, gMSA darf das Skript nicht lesen.')
             }
-            throw ("Die Aufgabe unter dem gMSA ist fehlgeschlagen (Ergebnis 0x{0:X}): {1}" -f $result, $statusText)
+            throw ("Die Aufgabe unter dem Dienstkonto ist fehlgeschlagen (Ergebnis 0x{0:X}): {1}" -f $result, $statusText)
         }
         Write-OwuiOk $statusText.Trim()
     }
@@ -210,8 +241,8 @@ try {
         Write-OwuiStep 'API-Key mit DPAPI (LocalMachine) speichern'
         $blob = $protectedData::Protect($plain, $null, $scopeMachine)
         [System.IO.File]::WriteAllBytes($KeyFile, $blob)
-        Set-OwuiAcl -Path $KeyFile -GmsaSid $gmsa.Sid -GmsaRights Read
-        Write-OwuiOk "$KeyFile (lesbar nur für SYSTEM, Administratoren und $($gmsa.Account))"
+        Set-OwuiAcl -Path $KeyFile -AccountSid $svc.Sid -AccountRights Read
+        Write-OwuiOk "$KeyFile (lesbar nur für SYSTEM, Administratoren und $($svc.Account))"
     }
     else {
         Save-KeyForGmsa -ProgramDir $InstallDir

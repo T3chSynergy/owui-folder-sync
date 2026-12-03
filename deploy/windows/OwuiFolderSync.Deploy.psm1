@@ -121,6 +121,50 @@ function Resolve-OwuiGmsa {
         Account        = $account
         SamAccountName = $sam
         Sid            = $sid
+        IsGmsa         = $true
+        Credential     = $null
+    }
+}
+
+function Resolve-OwuiPasswordAccount {
+    <#
+    .SYNOPSIS
+        Löst ein normales Konto mit Kennwort auf (Alternative zum gMSA, für Test-Server und CI).
+    .DESCRIPTION
+        Akzeptiert "name", ".\name", "COMPUTER\name" oder "DOMAIN\name". Ohne
+        Domäne bzw. mit ".\" ist ein lokales Konto dieses Servers gemeint. Das
+        Kennwort wird nur gebraucht, um die geplanten Aufgaben zu registrieren
+        (die Aufgabenplanung speichert es selbst); der Aufrufer setzt dafür
+        Credential im Ergebnis.
+        Liefert dieselben Felder wie Resolve-OwuiGmsa.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string] $Name)
+
+    $domain = $env:COMPUTERNAME
+    $sam = $name
+    if ($name.Contains('\')) {
+        $domain, $sam = $name.Split('\', 2)
+        if ($domain -eq '.') { $domain = $env:COMPUTERNAME }
+    }
+    if ($sam.EndsWith('$')) {
+        throw "'$name' sieht aus wie ein gMSA. Für ein gMSA bitte -GmsaAccount verwenden."
+    }
+    $account = "$domain\$sam"
+    try {
+        $sid = (New-Object System.Security.Principal.NTAccount $account).Translate(
+            [System.Security.Principal.SecurityIdentifier])
+    }
+    catch {
+        throw "Das Konto '$account' wurde nicht gefunden."
+    }
+    [pscustomobject]@{
+        Account        = $account
+        SamAccountName = $sam
+        Sid            = $sid
+        IsGmsa         = $false
+        Credential     = $null
     }
 }
 
@@ -128,7 +172,7 @@ function Set-OwuiAcl {
     <#
     .SYNOPSIS
         Setzt eine feste, nicht geerbte ACL: SYSTEM und Administratoren Vollzugriff,
-        das gMSA mit den angegebenen Rechten.
+        das Dienstkonto (gMSA) mit den angegebenen Rechten.
     .DESCRIPTION
         Idempotent: Die ACL wird jedes Mal vollständig neu gesetzt. Andere
         Einträge (z. B. geerbte Rechte für "Benutzer") werden entfernt.
@@ -136,8 +180,8 @@ function Set-OwuiAcl {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string] $Path,
-        [Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $GmsaSid,
-        [Parameter(Mandatory)][System.Security.AccessControl.FileSystemRights] $GmsaRights
+        [Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $AccountSid,
+        [Parameter(Mandatory)][System.Security.AccessControl.FileSystemRights] $AccountRights
     )
     $item = Get-Item -LiteralPath $Path -Force
     $isDir = $item.PSIsContainer
@@ -158,7 +202,7 @@ function Set-OwuiAcl {
     foreach ($rule in @(
             (New-Object System.Security.AccessControl.FileSystemAccessRule $script:SidSystem, $full, $inherit, $propagation, $allow),
             (New-Object System.Security.AccessControl.FileSystemAccessRule $script:SidAdministrators, $full, $inherit, $propagation, $allow),
-            (New-Object System.Security.AccessControl.FileSystemAccessRule $GmsaSid, $GmsaRights, $inherit, $propagation, $allow)
+            (New-Object System.Security.AccessControl.FileSystemAccessRule $AccountSid, $AccountRights, $inherit, $propagation, $allow)
         )) {
         $acl.AddAccessRule($rule)
     }
@@ -242,15 +286,44 @@ function Test-OwuiBatchLogonRight {
     }
 }
 
-function New-OwuiTaskPrincipal {
+function Register-OwuiTask {
     <#
     .SYNOPSIS
-        Prinzipal für Aufgaben unter dem gMSA (ohne Kennwort, LogonType Password).
+        Registriert (oder ersetzt) eine geplante Aufgabe unter dem Dienstkonto.
+    .DESCRIPTION
+        gMSA: Prinzipal mit LogonType Password ohne Kennwort; Windows holt das
+        Kennwort selbst aus dem AD.
+        Konto mit Kennwort (Test-Server, CI): Die Aufgabenplanung bekommt
+        Benutzer und Kennwort und speichert sie selbst.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string] $Account)
-    # Bei gMSA ist "Password" richtig: Windows holt das Kennwort selbst aus dem AD.
-    New-ScheduledTaskPrincipal -UserId $Account -LogonType Password -RunLevel Limited
+    param(
+        [Parameter(Mandatory)][string] $TaskPath,
+        [Parameter(Mandatory)][string] $TaskName,
+        [Parameter(Mandatory)][pscustomobject] $Account,
+        [Parameter(Mandatory)][ciminstance[]] $Action,
+        [ciminstance[]] $Trigger,
+        [Parameter(Mandatory)][ciminstance] $Settings,
+        [string] $Description = ''
+    )
+    $taskArgs = @{
+        TaskPath    = $TaskPath
+        TaskName    = $TaskName
+        Action      = $Action
+        Settings    = $Settings
+        Description = $Description
+        Force       = $true
+    }
+    if ($Trigger) { $taskArgs.Trigger = $Trigger }
+    if ($Account.IsGmsa) {
+        $taskArgs.Principal = New-ScheduledTaskPrincipal -UserId $Account.Account -LogonType Password -RunLevel Limited
+    }
+    else {
+        $taskArgs.User = $Account.Account
+        $taskArgs.Password = $Account.Credential.GetNetworkCredential().Password
+        $taskArgs.RunLevel = 'Limited'
+    }
+    Register-ScheduledTask @taskArgs | Out-Null
 }
 
 function Invoke-OwuiTaskAndWait {
@@ -299,5 +372,6 @@ function Get-OwuiPowerShellExe {
 }
 
 Export-ModuleMember -Function Get-OwuiDefault, Write-OwuiStep, Write-OwuiInfo, Write-OwuiOk,
-    Assert-OwuiAdministrator, Resolve-OwuiGmsa, Set-OwuiAcl, Grant-OwuiBatchLogonRight,
-    Test-OwuiBatchLogonRight, New-OwuiTaskPrincipal, Invoke-OwuiTaskAndWait, Get-OwuiPowerShellExe
+    Assert-OwuiAdministrator, Resolve-OwuiGmsa, Resolve-OwuiPasswordAccount, Set-OwuiAcl,
+    Grant-OwuiBatchLogonRight, Test-OwuiBatchLogonRight, Register-OwuiTask, Invoke-OwuiTaskAndWait,
+    Get-OwuiPowerShellExe
