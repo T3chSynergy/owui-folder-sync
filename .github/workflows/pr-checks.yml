@@ -105,3 +105,92 @@ jobs:
       - name: Open-WebUI-Log bei Fehlern
         if: failure()
         run: docker logs owui 2>&1 | tail -200
+
+  windows:
+    name: Windows (PowerShell-Skripte)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: PSScriptAnalyzer
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force
+          $findings = Invoke-ScriptAnalyzer -Path deploy/windows -Recurse `
+            -Settings deploy/windows/PSScriptAnalyzerSettings.psd1
+          $findings | Format-Table -AutoSize -Wrap | Out-String -Width 200
+          if ($findings) { exit 1 }
+
+      - name: Syntax unter Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem deploy/windows -Recurse -Include *.ps1, *.psm1 | ForEach-Object {
+            $tokens = $null; $errors = $null
+            $parser = [System.Management.Automation.Language.Parser]
+            [void]$parser::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) {
+              $bad++
+              "$($e.Extent.File):$($e.Extent.StartLineNumber): $($e.Message)"
+            }
+          }
+          Import-Module ./deploy/windows/OwuiFolderSync.Deploy.psm1 -Force
+          Get-OwuiDefault | Format-List
+          exit $bad
+
+      - name: uv einrichten
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Wrapper und DPAPI gegen das echte Programm prüfen
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $install = Join-Path $env:RUNNER_TEMP 'owui\install'
+          $data = Join-Path $env:RUNNER_TEMP 'owui\data'
+          New-Item -ItemType Directory -Force -Path $install, $data | Out-Null
+          $env:UV_PROJECT_ENVIRONMENT = Join-Path $install 'venv'
+          uv sync --locked --no-dev --no-editable
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          # Wrapper: Exit-Code durchreichen, Ausgabe als UTF-8 mit Umlauten
+          Copy-Item config.example.yaml (Join-Path $data 'config.yaml')
+          & ./deploy/windows/Invoke-OwuiFolderSync.ps1 -Command validate -InstallDir $install -DataDir $data
+          $code = $LASTEXITCODE
+          $out = Get-Content (Join-Path $data 'logs\letzter-validate.txt') -Raw -Encoding UTF8
+          Write-Host $out
+          if ($code -ne 0) { throw "validate: Exit-Code $code" }
+          # Nicht-ASCII-Zeichen als Regex-Escapes, damit die Kodierung dieser Datei keine Rolle spielt
+          if ($out -notmatch 'Konfiguration g\u00fcltig') { throw 'Ausgabe fehlt oder Umlaute kaputt' }
+          if ($out -notmatch 'Vertrieb \u2013 Handbuch') { throw 'Gedankenstrich in der Ausgabe kaputt' }
+
+          # Fehlerfall: kaputte Konfiguration -> Exit-Code 3
+          Set-Content (Join-Path $data 'config.yaml') 'openwebui: {}'
+          & ./deploy/windows/Invoke-OwuiFolderSync.ps1 -Command validate -InstallDir $install -DataDir $data
+          if ($LASTEXITCODE -ne 3) { throw "Exit-Code $LASTEXITCODE statt 3" }
+
+          # DPAPI: von PowerShell geschriebene Dateien (beide Varianten aus Set-OwuiApiKey.ps1)
+          # muss owui-folder-sync entschluesseln koennen.
+          Add-Type -AssemblyName System.Security
+          $python = Join-Path $install 'venv\Scripts\python.exe'
+          foreach ($scope in 'LocalMachine', 'CurrentUser') {
+            $file = Join-Path $data "key-$scope.dpapi"
+            $bytes = [Text.Encoding]::UTF8.GetBytes("sk-test-$scope-" + [char]0xE4 + [char]0x2013)
+            $dpapiScope = [Security.Cryptography.DataProtectionScope]::$scope
+            $blob = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, $dpapiScope)
+            [IO.File]::WriteAllBytes($file, $blob)
+            $pyCode = 'import sys; from pathlib import Path; ' +
+              'from owui_folder_sync.runtime import _dpapi_unprotect; ' +
+              'print(_dpapi_unprotect(Path(sys.argv[1]).read_bytes()).hex())'
+            $got = & $python -c $pyCode $file
+            $expected = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+            if ($got -ne $expected) { throw "DPAPI ${scope}: erwartet $expected, erhalten $got" }
+            Write-Host "DPAPI $scope OK"
+          }

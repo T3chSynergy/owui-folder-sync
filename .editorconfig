@@ -15,5 +15,9 @@ trim_trailing_whitespace = false
 end_of_line = crlf
 indent_size = 4
 
+# Windows PowerShell 5.1 liest Skripte ohne BOM als ANSI (Umlaute kaputt)
+[*.{ps1,psm1,psd1}]
+charset = utf-8-bom
+
 [*.py]
 indent_size = 4

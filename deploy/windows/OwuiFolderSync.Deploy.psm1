@@ -1,0 +1,277 @@
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Gemeinsame Hilfsfunktionen für die Installationsskripte von owui-folder-sync.
+
+.DESCRIPTION
+    Wird von Install-OwuiFolderSync.ps1, Set-OwuiApiKey.ps1 und
+    Test-OwuiFolderSync.ps1 geladen. Enthält keine eigenständigen Schritte.
+
+    Alle Konten werden über SIDs angesprochen, damit die Skripte auch auf
+    deutschsprachigen Servern funktionieren ("Administratoren" statt
+    "Administrators").
+#>
+
+Set-StrictMode -Version Latest
+
+# Standardorte laut docs/architecture.md
+$script:DefaultInstallDir = Join-Path $env:ProgramFiles 'owui-folder-sync'
+$script:DefaultDataDir = Join-Path $env:ProgramData 'owui-folder-sync'
+$script:EventSource = 'owui-folder-sync'
+$script:TaskPath = '\owui-folder-sync\'
+$script:RunTaskName = 'Synchronisation'
+$script:PlanTaskName = 'Probelauf'
+
+$script:SidSystem = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
+$script:SidAdministrators = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+
+function Get-OwuiDefault {
+    <# Liefert die Standardwerte (Pfade, Namen) als Objekt. #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+    [pscustomobject]@{
+        InstallDir   = $script:DefaultInstallDir
+        DataDir      = $script:DefaultDataDir
+        EventSource  = $script:EventSource
+        TaskPath     = $script:TaskPath
+        RunTaskName  = $script:RunTaskName
+        PlanTaskName = $script:PlanTaskName
+    }
+}
+
+function Write-OwuiStep {
+    <# Überschrift eines Installationsschritts auf der Konsole. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Message)
+    Write-Host ''
+    Write-Host "==> $Message" -ForegroundColor Cyan
+}
+
+function Write-OwuiInfo {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Message)
+    Write-Host "    $Message"
+}
+
+function Write-OwuiOk {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Message)
+    Write-Host "    OK: $Message" -ForegroundColor Green
+}
+
+function Assert-OwuiAdministrator {
+    <# Bricht ab, wenn die Sitzung nicht als Administrator (erhöht) läuft. #>
+    [CmdletBinding()]
+    param()
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object System.Security.Principal.WindowsPrincipal $identity
+    if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Dieses Skript muss in einer PowerShell "Als Administrator ausführen" gestartet werden.'
+    }
+}
+
+function Resolve-OwuiGmsa {
+    <#
+    .SYNOPSIS
+        Normalisiert den Namen des gMSA und prüft, dass es im AD existiert.
+    .DESCRIPTION
+        Akzeptiert "gmsa-owuisync", "gmsa-owuisync$" oder "DOMAIN\gmsa-owuisync$".
+        Ohne Domäne wird die Domäne des angemeldeten Administrators verwendet.
+        Liefert Account ("DOMAIN\name$"), SamAccountName ("name$") und Sid.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string] $Name)
+
+    $domain = $env:USERDOMAIN
+    $sam = $Name
+    if ($Name.Contains('\')) {
+        $domain, $sam = $Name.Split('\', 2)
+    }
+    if (-not $sam.EndsWith('$')) {
+        $sam = "$sam`$"
+    }
+    $account = "$domain\$sam"
+    try {
+        $sid = (New-Object System.Security.Principal.NTAccount $account).Translate(
+            [System.Security.Principal.SecurityIdentifier])
+    }
+    catch {
+        throw "Das Konto '$account' wurde nicht gefunden. Ist das gMSA angelegt (New-OwuiGmsa.ps1) und der Server Mitglied der Domäne?"
+    }
+    [pscustomobject]@{
+        Account        = $account
+        SamAccountName = $sam
+        Sid            = $sid
+    }
+}
+
+function Set-OwuiAcl {
+    <#
+    .SYNOPSIS
+        Setzt eine feste, nicht geerbte ACL: SYSTEM und Administratoren Vollzugriff,
+        das gMSA mit den angegebenen Rechten.
+    .DESCRIPTION
+        Idempotent: Die ACL wird jedes Mal vollständig neu gesetzt. Andere
+        Einträge (z. B. geerbte Rechte für "Benutzer") werden entfernt.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $GmsaSid,
+        [Parameter(Mandatory)][System.Security.AccessControl.FileSystemRights] $GmsaRights
+    )
+    $item = Get-Item -LiteralPath $Path -Force
+    $isDir = $item.PSIsContainer
+    if ($isDir) {
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+    }
+    else {
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $inherit = [System.Security.AccessControl.InheritanceFlags]::None
+    }
+    $propagation = [System.Security.AccessControl.PropagationFlags]::None
+    $allow = [System.Security.AccessControl.AccessControlType]::Allow
+    $full = [System.Security.AccessControl.FileSystemRights]::FullControl
+
+    $acl.SetAccessRuleProtection($true, $false)  # Vererbung aus, geerbte Einträge nicht übernehmen
+    $acl.SetOwner($script:SidAdministrators)
+    foreach ($rule in @(
+            (New-Object System.Security.AccessControl.FileSystemAccessRule $script:SidSystem, $full, $inherit, $propagation, $allow),
+            (New-Object System.Security.AccessControl.FileSystemAccessRule $script:SidAdministrators, $full, $inherit, $propagation, $allow),
+            (New-Object System.Security.AccessControl.FileSystemAccessRule $GmsaSid, $GmsaRights, $inherit, $propagation, $allow)
+        )) {
+        $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Grant-OwuiBatchLogonRight {
+    <#
+    .SYNOPSIS
+        Gibt dem Konto lokal das Recht "Anmelden als Batchauftrag" (SeBatchLogonRight).
+    .DESCRIPTION
+        Nutzt secedit (lokale Sicherheitsrichtlinie). Ist das Recht schon
+        vorhanden, wird nichts geändert. Wird das Recht per Gruppenrichtlinie
+        verwaltet, überschreibt die GPO die lokale Einstellung beim nächsten
+        gpupdate; dann muss das gMSA in der GPO ergänzt werden.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $Sid)
+
+    $entry = "*$($Sid.Value)"
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("owui-secedit-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        $export = Join-Path $tmp 'export.inf'
+        & secedit.exe /export /cfg $export /areas USER_RIGHTS /quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "secedit /export ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+
+        $current = @()
+        foreach ($line in (Get-Content -LiteralPath $export -Encoding Unicode)) {
+            if ($line -match '^\s*SeBatchLogonRight\s*=\s*(.*)$') {
+                $current = @($Matches[1].Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            }
+        }
+        if ($current -contains $entry) {
+            return $false
+        }
+        $new = @($current + $entry) -join ','
+        $inf = Join-Path $tmp 'import.inf'
+        $db = Join-Path $tmp 'import.sdb'
+        @(
+            '[Unicode]'
+            'Unicode=yes'
+            '[Version]'
+            'signature="$CHICAGO$"'
+            'Revision=1'
+            '[Privilege Rights]'
+            "SeBatchLogonRight = $new"
+        ) | Set-Content -LiteralPath $inf -Encoding Unicode
+        & secedit.exe /configure /db $db /cfg $inf /areas USER_RIGHTS /quiet | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "secedit /configure ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+        return $true
+    }
+    finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-OwuiBatchLogonRight {
+    <# Prüft, ob die SID in der lokalen Richtlinie "Anmelden als Batchauftrag" steht. #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $Sid)
+
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("owui-secedit-" + [guid]::NewGuid().ToString('N') + '.inf')
+    try {
+        & secedit.exe /export /cfg $tmp /areas USER_RIGHTS /quiet | Out-Null
+        foreach ($line in (Get-Content -LiteralPath $tmp -Encoding Unicode)) {
+            if ($line -match '^\s*SeBatchLogonRight\s*=\s*(.*)$') {
+                $entries = $Matches[1].Split(',') | ForEach-Object { $_.Trim() }
+                return ($entries -contains "*$($Sid.Value)")
+            }
+        }
+        return $false
+    }
+    finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function New-OwuiTaskPrincipal {
+    <# Prinzipal für Aufgaben unter dem gMSA (ohne Kennwort, LogonType Password). #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $Account)
+    # Bei gMSA ist "Password" richtig: Windows holt das Kennwort selbst aus dem AD.
+    New-ScheduledTaskPrincipal -UserId $Account -LogonType Password -RunLevel Limited
+}
+
+function Invoke-OwuiTaskAndWait {
+    <#
+    .SYNOPSIS
+        Startet eine vorhandene geplante Aufgabe und wartet auf ihr Ende.
+    .OUTPUTS
+        Der Exit-Code der Aufgabe (LastTaskResult).
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][string] $TaskPath,
+        [Parameter(Mandatory)][string] $TaskName,
+        [int] $TimeoutSeconds = 600
+    )
+    $before = (Get-ScheduledTaskInfo -TaskPath $TaskPath -TaskName $TaskName).LastRunTime
+    Start-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        Start-Sleep -Seconds 2
+        $task = Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName
+        $info = Get-ScheduledTaskInfo -TaskPath $TaskPath -TaskName $TaskName
+        $started = $info.LastRunTime -ne $before
+        if ($started -and $task.State -ne 'Running') {
+            # 267009 = läuft noch, 267011 = noch nie gelaufen
+            if ($info.LastTaskResult -notin 267009, 267011) {
+                return [int]$info.LastTaskResult
+            }
+        }
+        if ((Get-Date) -gt $deadline) {
+            throw "Die Aufgabe '$TaskPath$TaskName' ist nach $TimeoutSeconds Sekunden nicht fertig (Status: $($task.State))."
+        }
+    }
+}
+
+function Get-OwuiPowerShellExe {
+    <# Pfad zu Windows PowerShell 5.1 (für Aufgaben-Aktionen). #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+}
+
+Export-ModuleMember -Function Get-OwuiDefault, Write-OwuiStep, Write-OwuiInfo, Write-OwuiOk,
+    Assert-OwuiAdministrator, Resolve-OwuiGmsa, Set-OwuiAcl, Grant-OwuiBatchLogonRight,
+    Test-OwuiBatchLogonRight, New-OwuiTaskPrincipal, Invoke-OwuiTaskAndWait, Get-OwuiPowerShellExe
