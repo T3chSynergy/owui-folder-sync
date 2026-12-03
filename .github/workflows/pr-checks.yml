@@ -275,10 +275,10 @@ jobs:
           foreach ($name in 'Synchronisation', 'Probelauf') {
             $task = Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName $name
             Write-Host "$name : $($task.Principal.UserId), LogonType $($task.Principal.LogonType), $($task.State)"
-            if ($task.Principal.UserId -notmatch "$env:SVC_USER$") { throw "$name läuft nicht unter $env:SVC_USER" }
+            if ($task.Principal.UserId -notmatch "$env:SVC_USER$") { throw "$name laeuft nicht unter $env:SVC_USER" }
           }
           if ((Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Synchronisation').State -ne 'Disabled') {
-            throw 'Die tägliche Aufgabe muss nach der Erstinstallation deaktiviert sein.'
+            throw 'Die taegliche Aufgabe muss nach der Erstinstallation deaktiviert sein.'
           }
           $acl = Get-Acl -LiteralPath $env:DATA_DIR
           $acl.Access | Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize
@@ -309,6 +309,8 @@ jobs:
           "@
           # Datei bleibt bestehen (Rechte vom Installer: Dienstkonto nur Lesen)
           [IO.File]::WriteAllText("$env:DATA_DIR\config.yaml", $yaml, (New-Object Text.UTF8Encoding $false))
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $env:PYTHONUTF8 = '1'
           $exe = 'C:\Program Files\owui-folder-sync\venv\Scripts\owui-folder-sync.exe'
           & $exe --config "$env:DATA_DIR\config.yaml" validate
           if ($LASTEXITCODE -ne 0) { throw "validate: Exit-Code $LASTEXITCODE" }
@@ -324,7 +326,7 @@ jobs:
           for ($i = 0; $i -lt 30; $i++) {
             try { Invoke-RestMethod "http://127.0.0.1:$env:MOCK_PORT/health" | Out-Null }
             catch { Start-Sleep -Seconds 1; continue }
-            Write-Host 'Attrappe läuft.'
+            Write-Host 'Attrappe laeuft.'
             exit 0
           }
           Get-Content "$env:RUNNER_TEMP\mock.err.log" -ErrorAction SilentlyContinue
@@ -344,13 +346,13 @@ jobs:
           $adminCanRead = $true
           try { [void][Security.Cryptography.ProtectedData]::Unprotect($blob, $null, 'CurrentUser') }
           catch { $adminCanRead = $false }
-          if ($adminCanRead) { throw 'Der Admin kann den Key entschlüsseln, er ist nicht ans Dienstkonto gebunden.' }
-          Write-Host 'OK: nur das Dienstkonto kann den Key entschlüsseln.'
+          if ($adminCanRead) { throw 'Der Admin kann den Key entschluesseln, er ist nicht ans Dienstkonto gebunden.' }
+          Write-Host 'OK: nur das Dienstkonto kann den Key entschluesseln.'
           $once = 'API-Key speichern (einmalig)'
           if (Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName $once -ErrorAction SilentlyContinue) {
             throw 'Die einmalige Aufgabe wurde nicht entfernt.'
           }
-          if (Get-ChildItem $env:DATA_DIR -Filter 'api-key-uebergabe-*') { throw 'Übergabedatei liegt noch herum.' }
+          if (Get-ChildItem $env:DATA_DIR -Filter 'api-key-uebergabe-*') { throw 'Uebergabedatei liegt noch herum.' }
 
       - name: Abnahme mit Probelauf (Test-OwuiFolderSync.ps1 -TestEventLog -RunPlan)
         run: |
@@ -388,19 +390,19 @@ jobs:
           $groups = (@($state.groups) | Sort-Object) -join ','
           if ($groups -ne 'CI-Technik,CI-Vertrieb') { throw "Gruppen: $groups" }
           if ((Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Synchronisation').State -ne 'Disabled') {
-            throw 'Test-OwuiFolderSync.ps1 -RunSync hat die tägliche Aufgabe nicht wieder deaktiviert.'
+            throw 'Test-OwuiFolderSync.ps1 -RunSync hat die taegliche Aufgabe nicht wieder deaktiviert.'
           }
 
           # Zweiter Lauf: nichts zu tun
           & ./deploy/windows/Test-OwuiFolderSync.ps1 -ServiceAccount ".\$env:SVC_USER" -RunSync
           if ($LASTEXITCODE -ne 0) { throw "2. Lauf: Exit-Code $LASTEXITCODE" }
           $out = Get-Content "$env:DATA_DIR\logs\letzter-run.txt" -Raw -Encoding UTF8
-          if ($out -notmatch 'Dateien: \+0 ~0 -0, 2 unver\u00e4ndert') { throw 'Zweiter Lauf hat etwas geändert.' }
+          if ($out -notmatch 'Dateien: \+0 ~0 -0, 2 unver\u00e4ndert') { throw 'Zweiter Lauf hat etwas geaendert.' }
 
           # Zustand, Sperre und Logs hat das Dienstkonto geschrieben
           foreach ($f in 'state.json', 'logs\owui-folder-sync.log') {
             $owner = (Get-Acl -LiteralPath (Join-Path $env:DATA_DIR $f)).Owner
-            Write-Host "$f gehört $owner"
+            Write-Host "$f gehoert $owner"
             if ($owner -notmatch "\\$env:SVC_USER$") { throw "$f wurde nicht vom Dienstkonto geschrieben ($owner)." }
           }
 
@@ -439,7 +441,7 @@ jobs:
             Write-Host "OK: Ereignis $($c.Id) ($($c.Pattern))"
           }
           $runs = @($events | Where-Object { $_.Id -eq 1000 -and $_.Message -match '^Lauf beendet' })
-          if ($runs.Count -ne 2) { throw "$($runs.Count) statt 2 Ereignisse für die beiden Läufe" }
+          if ($runs.Count -ne 2) { throw "$($runs.Count) statt 2 Ereignisse fuer die beiden Laeufe" }
 
       - name: Diagnose bei Fehlern
         if: failure()

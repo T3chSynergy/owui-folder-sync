@@ -311,10 +311,10 @@ function Register-OwuiTask {
         TaskName    = $TaskName
         Action      = $Action
         Settings    = $Settings
-        Description = $Description
         Force       = $true
     }
     if ($Trigger) { $taskArgs.Trigger = $Trigger }
+    if ($Description) { $taskArgs.Description = $Description }  # leer lehnt Register-ScheduledTask ab
     if ($Account.IsGmsa) {
         $taskArgs.Principal = New-ScheduledTaskPrincipal -UserId $Account.Account -LogonType Password -RunLevel Limited
     }
