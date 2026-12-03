@@ -59,7 +59,7 @@ Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über o
                  ┌──────────────────────────────────────────────┐
 \\fs01\...  ◄────┤ owui-folder-sync                             │
  (SMB, nur       │  1. config.yaml lesen                        │
-  lesen)         │  2. Quellordner ermitteln                     │
+  lesen)         │  2. Quellordner ermitteln                    │
                  │  3. Sammlungen anlegen, Leserechte setzen ───┼──► Open WebUI
                  │  4. je Sammlung: oikb Probelauf → Prüfung    │     (HTTPS,
                  │  5. je Sammlung: oikb Sync ──────────────────┼──►  API-Key)
