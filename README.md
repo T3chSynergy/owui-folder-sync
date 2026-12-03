@@ -39,7 +39,7 @@ beschäftigen. Dieses Projekt kümmert sich um:
 2. das **Ermitteln der Ordner** (inkl. Unterordner-Modus),
 3. das **Steuern von oikb** für jede Sammlung,
 4. das **Setzen der Leseberechtigungen** für die zuständigen Bereiche,
-5. den **zeitgesteuerten Betrieb** als Dienst sowie Logging.
+5. den **zeitgesteuerten Betrieb** sowie Logging.
 
 ### Zwei Modi je Quellordner
 
@@ -53,27 +53,29 @@ Fileserver ein neuer Unterordner angelegt wird.
 
 ## Betrieb
 
-- Läuft als **Dienst bzw. geplante Aufgabe auf einem Windows Server** in derselben
+- Läuft als **geplante Aufgabe auf einem Windows Server** in derselben
   Active-Directory-Domäne wie die Fileserver.
-- Zugriff auf die Fileserver per **SMB** mit einem eigenen Dienstkonto, das auf den
+- Zugriff auf die Fileserver per **SMB** mit einem eigenen Dienstkonto (gMSA), das auf den
   freigegebenen Ordnern nur **Leserechte** benötigt.
 - Verbindung zu Open WebUI über einen API-Schlüssel eines dafür vorgesehenen
   Kontos.
 - Zugangsdaten werden **nicht im Repository** gespeichert (siehe
   [SECURITY.md](SECURITY.md)).
 
-## Offene Punkte
+## Architektur
 
-- **Löschungen:** Vorschlag ist, Dateien, die auf dem Fileserver gelöscht werden,
-  auch aus der Wissenssammlung zu entfernen (echte Spiegelung). Noch nicht
-  bestätigt.
-- **Umbenennen/Entfernen von Unterordnern** im Unterordner-Modus: Sammlung
-  archivieren, löschen oder behalten?
-- **Programmiersprache und Konfigurationsformat** sind noch nicht festgelegt.
-  oikb ist ein Python-Paket, daher liegt Python nahe.
-- **Zuordnung Bereich → Open-WebUI-Gruppe** (z. B. über AD-Gruppen, falls Open
-  WebUI per LDAP/SSO angebunden ist).
-- **Dateitypen und Größenlimits**, die übertragen werden sollen.
+Aufbau, Konfiguration, Rechte, Betrieb und Tests sind in
+[docs/architecture.md](docs/architecture.md) beschrieben. Die wichtigsten
+Entscheidungen:
+
+- **Python**, oikb wird als gepinnte Bibliothek eingebunden.
+- **Löschungen werden gespiegelt.** Eine Sicherung verhindert Massenlöschungen,
+  wenn ein Share nicht erreichbar oder plötzlich leer ist.
+- **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden nur markiert
+  und gemeldet, nicht gelöscht.
+- **Leserechte** je Bereich über eigene AD-Gruppen, die in Open WebUI vorhanden
+  sind. Besitzer der Sammlungen ist ein Admin-Dienstkonto.
+- **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA.
 
 ## Mitarbeit
 
