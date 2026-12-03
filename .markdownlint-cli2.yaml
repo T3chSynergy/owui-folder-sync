@@ -1,0 +1,5 @@
+# Markdown-Regeln: https://github.com/DavidAnson/markdownlint
+config:
+  default: true
+  MD013: false  # keine feste Zeilenlänge
+  MD033: false  # Inline-HTML erlaubt (z. B. Kommentare in Templates)

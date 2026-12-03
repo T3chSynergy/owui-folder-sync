@@ -1,0 +1,16 @@
+# Standard: Zeilenenden normalisieren (LF im Repo)
+* text=auto eol=lf
+
+# Windows-Skripte brauchen CRLF
+*.ps1  text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# Binärdateien
+*.png  binary
+*.jpg  binary
+*.pdf  binary
+*.docx binary
+*.xlsx binary

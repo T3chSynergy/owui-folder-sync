@@ -1,0 +1,9 @@
+# Hält die in Workflows verwendeten GitHub Actions aktuell.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
