@@ -82,8 +82,8 @@ Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über o
 
 ### Sprache und Laufzeit
 
-- **Python 3.12**, weil oikb ein Python-Paket ist (≥ 3.11) und direkt als
-  Bibliothek eingebunden werden kann.
+- **Python** (aktuell 3.14), weil oikb ein Python-Paket ist (≥ 3.11) und direkt
+  als Bibliothek eingebunden werden kann.
 - oikb wird **auf eine exakte Version gepinnt**. Wir nutzen seine Python-Funktion
   `run_sync(client, FilesystemConnector(pfad), kb_id, dry_run=…)`. Sie liefert ein
   strukturiertes Ergebnis (hinzugefügt, geändert, gelöscht, Fehler), sodass wir
@@ -133,8 +133,14 @@ Regeln:
 - Ein Ordner darf nur von einem Eintrag erfasst werden. Überschneidungen
   (z. B. ein Einzelordner innerhalb eines Unterordner-Eintrags) lehnt
   `validate` ab.
-- `include`, `exclude`, `max_file_size` werden an oikb weitergereicht. Zusätzlich
-  wertet oikb eine `.oikbignore`-Datei im Quellordner aus. Office-Sperrdateien
+- `exclude` gibt es nur im Modus `subfolders`: Es nennt Unterordner der 1. Ebene,
+  die keine eigene Sammlung werden (ohne Groß-/Kleinschreibung, `*` und `?` als
+  Platzhalter erlaubt).
+- `include`, `max_file_size` und `max_delete_ratio` stehen unter `defaults` und
+  lassen sich je Eintrag überschreiben. `include` und `max_file_size` werden an
+  oikb weitergereicht; ohne Angabe überträgt oikb alle Dateien. Einzelne Dateien
+  oder Ordner innerhalb einer Sammlung schließt eine `.oikbignore`-Datei im
+  Quellordner aus, die oikb auswertet. Office-Sperrdateien
   (`~$…`), versteckte Dateien und `Thumbs.db` überspringt oikb ohnehin.
 
 ## Sammlungen und Rechte
