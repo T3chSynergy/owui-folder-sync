@@ -332,6 +332,9 @@ kleinen SQLite-Datei. Sie liegt unter `<state_dir>\oikb\`.
 | Parallelität | Ein Lauf zur Zeit (Sperrdatei). Läuft der Vorgänger noch, endet der neue Lauf mit Warnung |
 | Installation | Python-Umgebung unter `C:\Program Files\owui-folder-sync\`, Konfiguration unter `C:\ProgramData\owui-folder-sync\` |
 
+Wie das auf dem Server eingerichtet wird (Skripte, Rechte, API-Key unter dem
+gMSA, Abnahme), steht in [installation-windows.md](installation-windows.md).
+
 Der oikb-Daemon (eigener Scheduler mit HTTP-Schnittstelle) ist für einen
 täglichen Lauf nicht nötig. Die Aufgabenplanung braucht keinen offenen Port und
 ist für Windows-Admins vertraut.

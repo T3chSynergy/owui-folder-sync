@@ -4,8 +4,10 @@ Tägliche Einweg-Synchronisation von Ordnern auf unseren Fileservern in
 Wissenssammlungen (Knowledge Collections) von [Open WebUI](https://openwebui.com).
 
 > **Status:** Der Kern ist fertig (`validate`, `plan`, `run`) und gegen eine
-> echte Open WebUI in Docker getestet. Es fehlen noch die Abnahme auf Windows
-> (UNC-Pfade, gMSA, Aufgabenplanung, Ereignisprotokoll) und die Installation.
+> echte Open WebUI in Docker getestet. Installationsskripte und Anleitung für
+> Windows Server liegen vor ([docs/installation-windows.md](docs/installation-windows.md));
+> die Abnahme auf dem Server (UNC-Pfade, gMSA, Aufgabenplanung,
+> Ereignisprotokoll) steht noch aus.
 
 ## Worum geht es?
 
@@ -62,6 +64,8 @@ Fileserver ein neuer Unterordner angelegt wird.
   Kontos.
 - Zugangsdaten werden **nicht im Repository** gespeichert (siehe
   [SECURITY.md](SECURITY.md)).
+- Einrichtung, Abnahme-Checkliste und Update: [docs/installation-windows.md](docs/installation-windows.md)
+  mit den PowerShell-Skripten unter [deploy/windows](deploy/windows).
 
 ## Architektur
 
