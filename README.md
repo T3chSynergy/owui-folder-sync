@@ -3,8 +3,9 @@
 Tägliche Einweg-Synchronisation von Ordnern auf unseren Fileservern in
 Wissenssammlungen (Knowledge Collections) von [Open WebUI](https://openwebui.com).
 
-> **Status:** Im Aufbau. Bisher gibt es das Projektgerüst und die Prüfung der
-> Konfiguration (`owui-folder-sync validate`). Der eigentliche Sync folgt.
+> **Status:** Der Kern ist fertig (`validate`, `plan`, `run`) und gegen eine
+> echte Open WebUI in Docker getestet. Es fehlen noch die Abnahme auf Windows
+> (UNC-Pfade, gMSA, Aufgabenplanung, Ereignisprotokoll) und die Installation.
 
 ## Worum geht es?
 
@@ -73,8 +74,12 @@ Entscheidungen:
   wenn ein Share nicht erreichbar oder plötzlich leer ist.
 - **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden nur markiert
   und gemeldet, nicht gelöscht.
-- **Leserechte** je Bereich über eigene AD-Gruppen, die in Open WebUI vorhanden
-  sind. Besitzer der Sammlungen ist ein Admin-Dienstkonto.
+- **Leserechte** je Bereich über eigene AD-Gruppen. Sie kommen per OIDC aus
+  ADFS nach Open WebUI; fehlt eine Gruppe noch (niemand hat sich angemeldet),
+  legt das Tool sie mit exakt diesem Namen an. Besitzer der Sammlungen ist ein
+  Admin-Dienstkonto.
+- **Dateitypen** als Positivliste und ein **Größenlimit** (Vorgabe 1 GB), beides
+  global und je Eintrag einstellbar.
 - **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA.
 
 ## Entwicklung
@@ -84,7 +89,7 @@ Voraussetzungen: Python 3.14 und [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync                      # virtuelle Umgebung inkl. Entwicklungswerkzeugen anlegen
 uv run owui-folder-sync --config config.example.yaml validate
-uv run pytest                # Tests
+uv run pytest                # Tests (Integrationstests ohne Open WebUI übersprungen)
 uv run mypy                  # Typprüfung
 uv run ruff check .          # Linter
 uv run ruff format .         # Formatierung
@@ -96,13 +101,30 @@ Die Konfiguration ist in [config.example.yaml](config.example.yaml) und in
 `OWUI_FOLDER_SYNC_CONFIG`, sonst `C:\ProgramData\owui-folder-sync\config.yaml`
 (unter Windows) bzw. `config.yaml` im aktuellen Ordner.
 
+### Integrationstests
+
+Sie laufen gegen eine echte Open WebUI in Docker (in GitHub Actions als eigener
+Job). Lokal, **nur gegen eine frische Test-Instanz**:
+
+```bash
+docker run -d --name owui-test -p 3000:8080 -e WEBUI_SECRET_KEY=test \
+  -e ENABLE_API_KEYS=true -e OFFLINE_MODE=true -e HF_HUB_OFFLINE=1 \
+  -e ENABLE_OLLAMA_API=false -e ENABLE_OPENAI_API=false \
+  openwebui/open-webui:0.13.5
+OWUI_TEST_URL=http://localhost:3000 uv run pytest tests/integration
+```
+
 ### Befehle
 
-| Befehl | Zweck | Stand |
-| --- | --- | --- |
-| `validate` | Konfiguration prüfen und zusammenfassen, ohne Open WebUI anzufassen | ✅ |
-| `plan` | Zeigen, was ein Lauf ändern würde | folgt |
-| `run [--source NAME] [--allow-mass-delete]` | Synchronisation ausführen | folgt |
+| Befehl | Zweck |
+| --- | --- |
+| `validate` | Konfiguration prüfen und zusammenfassen, ohne Open WebUI anzufassen |
+| `plan [--source NAME]` | Zeigen, was ein Lauf ändern würde (ändert nichts) |
+| `run [--source NAME] [--allow-mass-delete]` | Synchronisation ausführen |
+| `store-api-key` | API-Key von der Standardeingabe lesen und in `api_key_file` speichern (unter Windows DPAPI-verschlüsselt für das ausführende Konto) |
+
+Den API-Key liest das Tool aus `api_key_file` oder, falls gesetzt, aus der
+Umgebungsvariable `OWUI_FOLDER_SYNC_API_KEY`.
 
 Exit-Codes: 0 = alles in Ordnung, 1 = Warnungen, 2 = einzelne Sammlungen
 fehlgeschlagen, 3 = Lauf abgebrochen (z. B. Konfiguration fehlerhaft).

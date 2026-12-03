@@ -1,0 +1,185 @@
+"""oikb je Sammlung aufrufen: einlesen, filtern, Probelauf, Löschschutz, Sync.
+
+Der Quellordner wird **einmal** eingelesen. Dieselbe Dateiliste dient für den
+Probelauf (Löschschutz) und für den eigentlichen Sync, damit beide garantiert
+vom selben Stand ausgehen.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from oikb.client import OikbClient
+from oikb.connectors import BaseConnector, ManifestEntry
+from oikb.connectors.filesystem import FilesystemConnector
+
+from owui_folder_sync.config import SyncSettings
+
+OIKB_CONFIG_ENV = "OIKB_CONFIG_DIR"
+
+
+class ScanError(Exception):
+    """Der Quellordner konnte nicht vollständig eingelesen werden."""
+
+
+def _fmt_size(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} GB"  # pragma: no cover
+
+
+@dataclass
+class Scan:
+    manifest: list[ManifestEntry]
+    """Dateien, die übertragen werden sollen (nach Positivliste und Größenlimit)."""
+    connector: BaseConnector
+    found: int = 0
+    skipped_type: int = 0
+    skipped_size: list[str] = field(default_factory=list)
+
+
+def scan(path: str, settings: SyncSettings) -> Scan:
+    """Quellordner mit oikb einlesen und nach ``include``/``max_file_size`` filtern.
+
+    oikb bricht ab, wenn eine Datei nicht lesbar ist. Das ist für den Löschschutz
+    gewollt: Eine übersprungene Datei sähe für oikb wie gelöscht aus.
+    """
+    try:
+        connector = FilesystemConnector(path)
+        entries: list[ManifestEntry] = connector.build_manifest()
+    except OSError as exc:
+        where = getattr(exc, "filename", None) or path
+        raise ScanError(
+            f"Einlesen abgebrochen, Datei/Ordner nicht lesbar: {where}: {exc.strerror or exc}"
+        ) from exc
+    result = Scan(manifest=[], connector=connector, found=len(entries))
+    for entry in entries:
+        if not settings.is_included(entry.display_path):
+            result.skipped_type += 1
+        elif entry.size > settings.max_file_size:
+            result.skipped_size.append(
+                f"{entry.display_path} ({_fmt_size(entry.size)} > "
+                f"{_fmt_size(settings.max_file_size)})"
+            )
+        else:
+            result.manifest.append(entry)
+    return result
+
+
+class PrescannedConnector(BaseConnector):  # type: ignore[misc]
+    """Gibt oikb die bereits eingelesene und gefilterte Dateiliste."""
+
+    def __init__(self, inner: BaseConnector, manifest: list[ManifestEntry]) -> None:
+        self._inner = inner
+        self._manifest = manifest
+
+    def build_manifest(self) -> list[ManifestEntry]:
+        return list(self._manifest)
+
+    def read_file(self, path: str, filename: str) -> bytes:
+        data: bytes = self._inner.read_file(path, filename)
+        return data
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+@dataclass(frozen=True)
+class Preview:
+    added: int
+    modified: int
+    deleted: int
+    unchanged: int
+
+    @property
+    def existing(self) -> int:
+        """Dateien, die heute in der Sammlung liegen (soweit fertig verarbeitet)."""
+        return self.deleted + self.modified + self.unchanged
+
+
+def preview(client: OikbClient, kb_id: str | None, manifest: list[ManifestEntry]) -> Preview:
+    """Was würde oikb tun? Für eine noch nicht angelegte Sammlung: alles neu."""
+    if kb_id is None:
+        return Preview(added=len(manifest), modified=0, deleted=0, unchanged=0)
+    diff: dict[str, Any] = client.sync_diff(kb_id, [e.to_dict() for e in manifest])
+    return Preview(
+        added=len(diff.get("added", [])),
+        modified=len(diff.get("modified", [])),
+        deleted=len(diff.get("deleted", [])),
+        unchanged=int(diff.get("unmodified_count", 0)),
+    )
+
+
+def check_delete_guard(p: Preview, files_in_source: int, settings: SyncSettings) -> str | None:
+    """Grund für eine Sperre durch den Löschschutz, sonst ``None``."""
+    if files_in_source == 0 and p.existing > 0:
+        return (
+            f"Quellordner ist leer (nach Filter), die Sammlung enthält aber {p.existing} "
+            "Datei(en). Sammlung bleibt unverändert"
+        )
+    if p.deleted == 0 or p.existing == 0:
+        return None
+    ratio = p.deleted / p.existing
+    if p.deleted >= settings.delete_guard_min_files and ratio > settings.max_delete_ratio:
+        return (
+            f"{p.deleted} von {p.existing} Dateien ({ratio:.0%}) würden gelöscht, erlaubt sind "
+            f"höchstens {settings.max_delete_ratio:.0%}. Sammlung bleibt unverändert; Freigabe "
+            "mit 'run --source <Name> --allow-mass-delete'"
+        )
+    return None
+
+
+@dataclass
+class SyncOutcome:
+    added: int = 0
+    modified: int = 0
+    deleted: int = 0
+    unchanged: int = 0
+    skipped_failed: int = 0
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _oikb_run_sync() -> Callable[..., Any]:
+    from oikb.sync import run_sync  # noqa: PLC0415 - erst nach OIKB_CONFIG_DIR laden
+
+    return run_sync  # type: ignore[no-any-return]
+
+
+def prepare_oikb(state_dir: Path) -> None:
+    """oikb merkt sich fehlgeschlagene Verarbeitungen in einer SQLite-Datei.
+
+    Damit sie neben unserem Zustand liegt (und nicht im Profil des gMSA), wird
+    ``OIKB_CONFIG_DIR`` gesetzt, bevor ``oikb.sync`` geladen wird.
+    """
+    if OIKB_CONFIG_ENV not in os.environ:
+        oikb_dir = state_dir / "oikb"
+        oikb_dir.mkdir(parents=True, exist_ok=True)
+        os.environ[OIKB_CONFIG_ENV] = str(oikb_dir.resolve())
+
+
+def execute(client: OikbClient, s: Scan, kb_id: str) -> SyncOutcome:
+    """Den eigentlichen Sync mit oikb ausführen."""
+    run_sync = _oikb_run_sync()
+    result = run_sync(
+        client=client,
+        connector=PrescannedConnector(s.connector, s.manifest),
+        kb_id=kb_id,
+        quiet=True,
+    )
+    return SyncOutcome(
+        added=result.added,
+        modified=result.modified,
+        deleted=result.deleted,
+        unchanged=result.unmodified,
+        skipped_failed=result.skipped_failed,
+        errors=list(result.errors or []),
+        warnings=list(result.warnings or []),
+    )

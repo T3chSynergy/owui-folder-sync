@@ -1,0 +1,93 @@
+r"""Aus den Einträgen der Konfiguration die konkreten Quellordner bilden.
+
+Modus ``folder``: der Ordner selbst. Modus ``subfolders``: jeder Unterordner der
+ersten Ebene, außer versteckten Ordnern (``.``), Office-Sperrordnern (``~$``)
+und den in ``exclude`` genannten.
+
+Ist der konfigurierte Ordner (bzw. der Share dahinter) nicht erreichbar, wird der
+ganze Eintrag übersprungen. Das ist bewusst vorsichtig: Ein fehlender Ordner kann
+ebenso gut ein kurz nicht erreichbarer Fileserver sein, und dann darf keine
+Sammlung als „verwaist“ gelten.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from owui_folder_sync.config import Config, Mode, Source, SyncSettings, source_key
+
+
+def short_hash(key: str) -> str:
+    """Kurzer, stabiler Hash eines Quellordner-Schlüssels (für die Markierung)."""
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class Target:
+    """Ein Quellordner, der genau eine Sammlung wird."""
+
+    source: Source
+    path: str
+    name: str
+    settings: SyncSettings
+
+    @property
+    def key(self) -> str:
+        return source_key(self.path)
+
+    @property
+    def hash(self) -> str:
+        return short_hash(self.key)
+
+
+@dataclass(frozen=True)
+class Unreachable:
+    source: Source
+    reason: str
+
+
+@dataclass
+class Discovery:
+    targets: list[Target] = field(default_factory=list)
+    unreachable: list[Unreachable] = field(default_factory=list)
+
+
+def _join(base: str, child: str) -> str:
+    sep = "\\" if "\\" in base else "/"
+    return base.rstrip("\\/") + sep + child
+
+
+def discover(config: Config) -> Discovery:
+    result = Discovery()
+    for src in config.sources:
+        settings = config.settings_for(src)
+        root = Path(src.path)
+        try:
+            if not root.is_dir():
+                result.unreachable.append(
+                    Unreachable(src, f"Ordner nicht gefunden oder nicht erreichbar: {src.path}")
+                )
+                continue
+            if src.mode is Mode.FOLDER:
+                result.targets.append(Target(src, src.path, src.collection_name(), settings))
+                continue
+            children = sorted(
+                (c for c in root.iterdir() if c.is_dir()), key=lambda c: c.name.lower()
+            )
+        except OSError as exc:
+            result.unreachable.append(Unreachable(src, f"Ordner nicht lesbar: {src.path}: {exc}"))
+            continue
+        for child in children:
+            if child.name.startswith((".", "~$")) or src.is_excluded(child.name):
+                continue
+            result.targets.append(
+                Target(
+                    src,
+                    _join(src.path, child.name),
+                    src.collection_name(child.name),
+                    settings,
+                )
+            )
+    return result

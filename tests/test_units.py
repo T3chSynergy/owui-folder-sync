@@ -1,0 +1,415 @@
+"""Unit-Tests für Ordnerermittlung, Abgleich, Löschschutz, Zustand und Betrieb.
+
+Open WebUI und oikb werden hier nicht gebraucht; das Zusammenspiel prüft
+tests/integration gegen eine echte Open WebUI.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from owui_folder_sync import runtime
+from owui_folder_sync.alerts import (
+    Alert,
+    EventId,
+    LogAlerter,
+    MultiAlerter,
+    RecordingAlerter,
+    Severity,
+)
+from owui_folder_sync.config import Config, RuntimeSettings, SyncSettings, parse_config
+from owui_folder_sync.discovery import Target, Unreachable, discover, short_hash
+from owui_folder_sync.logs import JsonFormatter, setup_logging
+from owui_folder_sync.owui import Group, Knowledge, read_grants
+from owui_folder_sync.reconcile import (
+    build_plan,
+    describe,
+    marker_of,
+    orphan_description,
+    orphaned_since,
+    resolve_groups,
+)
+from owui_folder_sync.state import Entry, State
+from owui_folder_sync.sync import Preview, check_delete_guard, scan
+
+SETTINGS = SyncSettings(
+    include=None, max_file_size=1024**3, max_delete_ratio=0.3, delete_guard_min_files=5
+)
+
+
+def make_config(tmp_path: Path, sources: list[dict[str, Any]], **extra: Any) -> Config:
+    return parse_config(
+        {
+            "openwebui": {"url": "http://owui.local", "api_key_file": str(tmp_path / "key")},
+            "runtime": {"state_dir": str(tmp_path / "state"), "log_dir": str(tmp_path / "logs")},
+            "sources": sources,
+            **extra,
+        }
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Ordnerermittlung
+# --------------------------------------------------------------------------- #
+
+
+def test_discover_folder_and_subfolders(tmp_path: Path) -> None:
+    (tmp_path / "Doku" / "Anlage-A").mkdir(parents=True)
+    (tmp_path / "Doku" / "anlage-b").mkdir()
+    (tmp_path / "Doku" / "_Archiv").mkdir()
+    (tmp_path / "Doku" / ".versteckt").mkdir()
+    (tmp_path / "Doku" / "datei.txt").write_text("x")
+    (tmp_path / "Handbuch").mkdir()
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "Hb",
+                "path": str(tmp_path / "Handbuch"),
+                "mode": "folder",
+                "read_groups": ["G"],
+            },
+            {
+                "name": "T – {subfolder}",
+                "path": str(tmp_path / "Doku"),
+                "mode": "subfolders",
+                "exclude": ["_archiv"],
+                "read_groups": ["G"],
+            },
+        ],
+    )
+    result = discover(config)
+    assert [t.name for t in result.targets] == ["Hb", "T – Anlage-A", "T – anlage-b"]
+    assert result.targets[1].path == str(tmp_path / "Doku" / "Anlage-A")
+    assert result.unreachable == []
+
+
+def test_discover_unreachable_root(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "X – {subfolder}",
+                "path": str(tmp_path / "fehlt"),
+                "mode": "subfolders",
+                "read_groups": ["G"],
+            }
+        ],
+    )
+    result = discover(config)
+    assert result.targets == []
+    assert "nicht gefunden" in result.unreachable[0].reason
+
+
+def test_short_hash_is_stable() -> None:
+    assert short_hash(r"\\fs01\a") == short_hash(r"\\fs01\a")
+    assert len(short_hash("x")) == 12
+
+
+# --------------------------------------------------------------------------- #
+# Gruppen
+# --------------------------------------------------------------------------- #
+
+
+def test_resolve_groups_exact_match_create_and_errors() -> None:
+    groups = [
+        Group("1", "OWUI-KB-Vertrieb", 3),
+        Group("2", "owui-kb-technik", 0),
+        Group("3", "Doppelt", 1),
+        Group("4", "Doppelt", 1),
+        Group("5", "Leer", 0),
+    ]
+    res = resolve_groups(
+        ["OWUI-KB-Vertrieb", "OWUI-KB-Technik", "Doppelt", "Neu", "Leer"], groups, True
+    )
+    assert res.ids == {"OWUI-KB-Vertrieb": "1", "Leer": "5"}
+    assert res.to_create == ["Neu"]
+    assert "Groß-/Kleinschreibung" in res.errors["OWUI-KB-Technik"]
+    assert "2-mal" in res.errors["Doppelt"]
+    assert res.without_members == ["Leer"]
+
+
+def test_resolve_groups_without_creation() -> None:
+    res = resolve_groups(["Neu"], [], create_missing=False)
+    assert res.to_create == []
+    assert "create_missing_groups" in res.errors["Neu"]
+
+
+# --------------------------------------------------------------------------- #
+# Markierungen und Plan
+# --------------------------------------------------------------------------- #
+
+
+def _target(config: Config, index: int = 0, path: str | None = None) -> Target:
+    src = config.sources[index]
+    return Target(src, path or src.path, src.collection_name(), config.settings_for(src))
+
+
+def test_markers_roundtrip(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "A",
+                "path": "/x/a",
+                "mode": "folder",
+                "read_groups": ["G"],
+                "description": "Handbuch des Vertriebs",
+            }
+        ],
+    )
+    target = _target(config)
+    text = describe(target)
+    assert text.startswith("Handbuch des Vertriebs")
+    assert marker_of(text) == target.hash
+    orphan = orphan_description(text, "2026-12-03")
+    assert orphaned_since(orphan) == "2026-12-03"
+    assert marker_of(orphan) == target.hash
+    assert orphaned_since(text) is None
+    assert marker_of("von Hand angelegt") is None
+
+
+def test_plan_create_update_and_orphans(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {"name": "Neu", "path": "/x/neu", "mode": "folder", "read_groups": ["G"]},
+            {"name": "Umbenannt", "path": "/x/alt", "mode": "folder", "read_groups": ["G"]},
+            {"name": "Rechte", "path": "/x/rechte", "mode": "folder", "read_groups": ["G"]},
+        ],
+    )
+    t_new, t_renamed, t_rights = (_target(config, i) for i in range(3))
+    grants = read_grants(["g1"])
+    gone = Target(config.sources[0], "/x/weg", "Weg", SETTINGS)
+    knowledge = [
+        Knowledge("k2", "Alter Name", describe(t_renamed), grants),
+        Knowledge("k3", "Rechte", describe(t_rights), read_grants(["andere"])),
+        Knowledge("k4", "Weg", describe(gone), grants),
+        Knowledge("k5", "Fremd", "ohne Markierung", frozenset()),
+    ]
+    targets = [t_new, t_renamed, t_rights]
+    plan = build_plan(
+        config,
+        State(),
+        targets=targets,
+        all_targets=targets,
+        unreachable=[],
+        groups=[Group("g1", "G", 2)],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+    new, renamed, rights = plan.collections
+    assert new.create and new.grants == grants
+    assert renamed.kb is not None and renamed.kb.id == "k2"
+    assert renamed.update_meta and not renamed.grants_change
+    assert rights.grants_change and not rights.update_meta
+    assert [o.kb.id for o in plan.orphans] == ["k4"]
+    assert plan.orphans[0].since is None
+
+
+def test_plan_orphans_skipped_when_share_unreachable(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "T – {subfolder}",
+                "path": "/x/doku",
+                "mode": "subfolders",
+                "read_groups": ["G"],
+            }
+        ],
+    )
+    src = config.sources[0]
+    old = Target(src, "/x/doku/A", "T – A", SETTINGS)
+    state = State({old.key: Entry("k1", old.path, src.name)})
+    plan = build_plan(
+        config,
+        state,
+        targets=[],
+        all_targets=[],
+        unreachable=[Unreachable(src, "weg")],
+        groups=[],
+        knowledge=[Knowledge("k1", "T – A", describe(old))],
+        handle_orphans=True,
+    )
+    assert plan.orphans == []
+
+
+def test_plan_errors_for_missing_marker_and_duplicates(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["G"]},
+            {"name": "B", "path": "/x/b", "mode": "folder", "read_groups": ["G"]},
+        ],
+    )
+    a, b = _target(config, 0), _target(config, 1)
+    state = State({a.key: Entry("k1", a.path, "A")})
+    knowledge = [
+        Knowledge("k1", "A", "Markierung von Hand entfernt"),
+        Knowledge("k2", "B", describe(b)),
+        Knowledge("k3", "B", describe(b)),
+    ]
+    plan = build_plan(
+        config,
+        state,
+        targets=[a, b],
+        all_targets=[a, b],
+        unreachable=[],
+        groups=[Group("g", "G")],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+    assert "Markierung" in (plan.collections[0].error or "")
+    assert "Mehrere Sammlungen" in (plan.collections[1].error or "")
+
+
+def test_plan_group_error_blocks_collection(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path, [{"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["Kb-A"]}]
+    )
+    a = _target(config)
+    plan = build_plan(
+        config,
+        State(),
+        targets=[a],
+        all_targets=[a],
+        unreachable=[],
+        groups=[Group("g", "KB-A")],
+        knowledge=[],
+        handle_orphans=True,
+    )
+    assert plan.collections[0].error is not None
+    assert not plan.collections[0].create
+
+
+# --------------------------------------------------------------------------- #
+# Einlesen, Filter und Löschschutz
+# --------------------------------------------------------------------------- #
+
+
+def test_scan_filters_by_type_and_size(tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "a.PDF").write_bytes(b"x" * 10)
+    (tmp_path / "sub" / "b.pdf").write_bytes(b"x" * 2000)
+    (tmp_path / "c.exe").write_bytes(b"x")
+    (tmp_path / "~$sperre.pdf").write_bytes(b"x")
+    settings = SyncSettings(
+        include=["*.pdf"], max_file_size=1024, max_delete_ratio=0.3, delete_guard_min_files=5
+    )
+    result = scan(str(tmp_path), settings)
+    assert [e.display_path for e in result.manifest] == ["a.PDF"]
+    assert result.found == 3
+    assert result.skipped_type == 1
+    assert result.skipped_size[0].startswith("sub/b.pdf (2.0 KB > 1.0 KB)")
+
+
+@pytest.mark.parametrize(
+    ("preview", "in_source", "blocked"),
+    [
+        (Preview(0, 0, 0, 0), 0, None),  # neue, leere Sammlung
+        (Preview(0, 0, 3, 0), 0, "leer"),  # Quelle leer, Sammlung nicht
+        (Preview(0, 0, 3, 7), 7, None),  # 30 % sind erlaubt
+        (Preview(0, 0, 7, 13), 13, "7 von 20"),  # 30 % überschritten
+        (Preview(0, 0, 4, 1), 1, None),  # unter der Mindestanzahl (5)
+        (Preview(5, 0, 0, 0), 5, None),
+    ],
+)
+def test_delete_guard(preview: Preview, in_source: int, blocked: str | None) -> None:
+    reason = check_delete_guard(preview, in_source, SETTINGS)
+    if blocked is None:
+        assert reason is None
+    else:
+        assert reason is not None
+        assert blocked in reason
+
+
+def test_delete_guard_ratio_zero_blocks_every_deletion() -> None:
+    strict = SETTINGS.model_copy(update={"max_delete_ratio": 0.0, "delete_guard_min_files": 1})
+    assert check_delete_guard(Preview(0, 0, 1, 99), 99, strict) is not None
+
+
+# --------------------------------------------------------------------------- #
+# Zustand, Sperre, API-Key, Logging, Alarme
+# --------------------------------------------------------------------------- #
+
+
+def test_state_roundtrip_and_broken_file(tmp_path: Path) -> None:
+    file = tmp_path / "s" / "state.json"
+    State({"k": Entry("id1", "/x", "Quelle")}).save(file)
+    assert State.load(file).entries["k"].kb_id == "id1"
+    file.write_text("{kaputt", encoding="utf-8")
+    assert State.load(file).entries == {}
+    assert State.load(tmp_path / "fehlt.json").entries == {}
+
+
+def test_run_lock_blocks_second_run(tmp_path: Path) -> None:
+    lock = tmp_path / "lock"
+    with runtime.RunLock(lock), pytest.raises(runtime.LockError), runtime.RunLock(lock):
+        pass
+    with runtime.RunLock(lock):  # nach Freigabe wieder möglich
+        pass
+
+
+def test_api_key_from_env_and_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = make_config(
+        tmp_path, [{"name": "A", "path": "/a", "mode": "folder", "read_groups": ["G"]}]
+    )
+    monkeypatch.delenv(runtime.API_KEY_ENV, raising=False)
+    with pytest.raises(runtime.ApiKeyError):
+        runtime.load_api_key(config)
+    runtime.store_api_key(config, " sk-123 \n")
+    assert runtime.load_api_key(config) == "sk-123"
+    monkeypatch.setenv(runtime.API_KEY_ENV, "sk-env")
+    assert runtime.load_api_key(config) == "sk-env"
+
+
+def test_runtime_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = make_config(
+        tmp_path, [{"name": "A", "path": "/a", "mode": "folder", "read_groups": ["G"]}]
+    )
+    assert runtime.state_dir(config) == tmp_path / "state"
+    bare = config.model_copy(update={"runtime": RuntimeSettings()})
+    monkeypatch.setattr(os, "name", "posix")
+    assert runtime.state_dir(bare) == Path("state")
+    assert runtime.log_dir(bare) == Path("logs")
+
+
+def test_json_log_file(tmp_path: Path) -> None:
+    setup_logging(tmp_path)
+    LogAlerter().send(Alert(Severity.ERROR, EventId.DELETE_GUARD, "gesperrt", "Sammlung X"))
+    for handler in logging.getLogger("owui_folder_sync").handlers:
+        handler.flush()
+    line = (tmp_path / "owui-folder-sync.log").read_text(encoding="utf-8").strip().splitlines()[-1]
+    entry = json.loads(line)
+    assert entry["level"] == "ERROR"
+    assert entry["event_id"] == 2001
+    assert entry["collection"] == "Sammlung X"
+    assert entry["message"] == "gesperrt"
+    setup_logging(None)
+
+
+def test_json_formatter_with_exception() -> None:
+    try:
+        raise ValueError("kaputt")
+    except ValueError:
+        import sys  # noqa: PLC0415
+
+        record = logging.LogRecord("x", logging.ERROR, "f", 1, "msg", None, sys.exc_info())
+    assert "kaputt" in json.loads(JsonFormatter().format(record))["exception"]
+
+
+def test_multi_alerter_survives_broken_channel() -> None:
+    class Broken:
+        def send(self, alert: Alert) -> None:
+            raise RuntimeError("Kanal weg")
+
+    recorder = RecordingAlerter()
+    MultiAlerter(Broken(), recorder).send(Alert(Severity.INFO, EventId.RUN_OK, "ok"))
+    assert len(recorder.alerts) == 1

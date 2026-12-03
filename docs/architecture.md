@@ -43,13 +43,25 @@ Open-WebUI-API:
 
 | Zweck | Aufruf |
 | --- | --- |
+| Erreichbarkeit, API-Key und Admin-Rolle prüfen | `GET /api/v1/users/default/permissions` |
 | Gruppen auflisten (Name → ID) | `GET /api/v1/groups/` |
-| Sammlungen auflisten | `GET /api/v1/knowledge/` |
+| Fehlende Gruppe anlegen | `POST /api/v1/groups/create` |
+| Sammlungen auflisten (seitenweise) | `GET /api/v1/knowledge/?page=n` |
 | Sammlung anlegen | `POST /api/v1/knowledge/create` |
 | Leserechte setzen | `POST /api/v1/knowledge/{id}/access/update` |
-| Beschreibung ändern (Markierung „verwaist“) | `POST /api/v1/knowledge/{id}/update` |
+| Name/Beschreibung ändern (auch Markierung „verwaist“) | `POST /api/v1/knowledge/{id}/update` |
 
 Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über oikb.
+Geprüft mit Open WebUI 0.13.5.
+
+### Voraussetzungen in Open WebUI
+
+- API-Keys sind eingeschaltet (`ENABLE_API_KEYS=true`). Ist die Einschränkung
+  der Endpunkte für API-Keys aktiv, müssen die Pfade oben und die
+  oikb-Pfade (`/api/v1/knowledge/…`, `/api/v1/files/…`) freigegeben sein.
+- Das Dienstkonto hat die Rolle **admin** und einen API-Key.
+- OIDC-Gruppenverwaltung ist eingeschaltet (`ENABLE_OAUTH_GROUP_MANAGEMENT=true`,
+  Gruppen-Claim aus ADFS), siehe [Gruppen aus ADFS](#gruppen-aus-adfs-über-oidc).
 
 ## Überblick
 
@@ -75,19 +87,24 @@ Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über o
 | `config` | `config.yaml` laden und prüfen (Schema, Pflichtfelder, doppelte Namen) |
 | `discovery` | Aus den Einträgen die konkrete Liste der Quellordner bilden |
 | `owui` | Kleiner Client für die oben genannten Open-WebUI-Aufrufe |
-| `reconcile` | Sammlungen anlegen, Rechte angleichen, verwaiste Sammlungen markieren |
-| `sync` | oikb je Sammlung aufrufen, inkl. Probelauf und Löschschutz |
+| `reconcile` | Gruppen auflösen/anlegen, Sammlungen anlegen, Rechte angleichen, verwaiste Sammlungen markieren |
+| `sync` | Quellordner einlesen und filtern, oikb-Probelauf, Löschschutz, oikb-Sync |
 | `state` | Zuordnung Quellordner → Sammlungs-ID lokal speichern |
-| `cli` | Einstiegspunkt `owui-folder-sync run` / `plan` / `validate` |
+| `alerts` | Alarme hinter einer kleinen Schnittstelle (heute Log und Windows-Ereignisprotokoll) |
+| `logs` | JSON-Logdatei mit täglicher Rotation, Konsolenausgabe |
+| `runtime` | Ablageorte, API-Key (DPAPI), Sperre gegen parallele Läufe |
+| `runner` | Ablauf von `plan` und `run`, Zusammenfassung, Exit-Code |
+| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `store-api-key` |
 
 ### Sprache und Laufzeit
 
 - **Python** (aktuell 3.14), weil oikb ein Python-Paket ist (≥ 3.11) und direkt
   als Bibliothek eingebunden werden kann.
-- oikb wird **auf eine exakte Version gepinnt**. Wir nutzen seine Python-Funktion
-  `run_sync(client, FilesystemConnector(pfad), kb_id, dry_run=…)`. Sie liefert ein
-  strukturiertes Ergebnis (hinzugefügt, geändert, gelöscht, Fehler), sodass wir
-  keine Konsolenausgabe auswerten müssen. Da das keine offiziell dokumentierte
+- oikb wird **auf eine exakte Version gepinnt**. Wir nutzen von oikb den
+  `FilesystemConnector` (Ordner einlesen, Prüfsummen, `.oikbignore`), den
+  `OikbClient` (`sync_diff` für den Probelauf) und `run_sync(…)` für den Sync. Sie
+  liefern strukturierte Ergebnisse (hinzugefügt, geändert, gelöscht, Fehler),
+  sodass wir keine Konsolenausgabe auswerten müssen. Da das keine offiziell dokumentierte
   Schnittstelle ist, wird jedes oikb-Update erst mit dem Integrationstest (siehe
   unten) geprüft, bevor der Pin angehoben wird.
 - Paketverwaltung mit `uv` und Lockfile. Auf dem Server liegt eine eigene
@@ -102,11 +119,17 @@ Beispiel:
 openwebui:
   url: https://openwebui.example.local
   api_key_file: C:\ProgramData\owui-folder-sync\api-key.dpapi
+  create_missing_groups: true   # Vorgabe
+
+# runtime:                      # optional, Vorgabe unter Windows:
+#   state_dir: C:\ProgramData\owui-folder-sync
+#   log_dir: C:\ProgramData\owui-folder-sync\logs
 
 defaults:
   include: ["*.pdf", "*.docx", "*.xlsx", "*.pptx", "*.txt", "*.md"]
-  max_file_size: 50mb
-  max_delete_ratio: 0.3   # mehr als 30 % Löschungen → Sammlung nicht anfassen
+  max_file_size: 1gb          # Vorgabe: 1gb, also praktisch ohne Grenze
+  max_delete_ratio: 0.3       # mehr als 30 % Löschungen → Sammlung nicht anfassen
+  delete_guard_min_files: 5   # … sofern mindestens 5 Dateien gelöscht würden
 
 sources:
   # Modus "folder": ein Ordner wird genau eine Sammlung
@@ -114,6 +137,7 @@ sources:
     path: \\fs01\Vertrieb\Handbuch
     mode: folder
     read_groups: ["OWUI-KB-Vertrieb"]
+    description: "Vertriebshandbuch mit Preisen, Prozessen und Vorlagen"
 
   # Modus "subfolders": jeder Unterordner der 1. Ebene wird eine Sammlung
   - name: "Technik – {subfolder}"
@@ -121,26 +145,46 @@ sources:
     mode: subfolders
     exclude: ["_Archiv", "Vorlagen"]
     read_groups: ["OWUI-KB-Technik"]
+    include: ["*.pdf", "*.txt"]   # überschreibt die Vorgabe für diesen Eintrag
+    max_file_size: 200mb
 ```
 
 Regeln:
 
 - `name` ist der Anzeigename der Sammlung in Open WebUI. Im Modus `subfolders`
   wird `{subfolder}` durch den Ordnernamen ersetzt.
-- `read_groups` enthält **Gruppennamen**, wie sie in Open WebUI heißen. Das Tool
-  löst sie in IDs auf. Existiert eine Gruppe nicht, wird die betroffene Sammlung
-  weder angelegt noch geändert und der Lauf meldet einen Fehler.
+- `read_groups` enthält **Gruppennamen**, exakt so, wie ADFS sie im
+  Gruppen-Claim liefert (Groß-/Kleinschreibung zählt). Das Tool löst sie in IDs
+  auf und legt fehlende Gruppen an (siehe
+  [Gruppen aus ADFS](#gruppen-aus-adfs-über-oidc)).
+- `description` (optional) ist die Beschreibung der Sammlung in Open WebUI. Sie
+  hilft der KI, die passende Sammlung zu finden. Ohne Angabe steht dort ein
+  Hinweis, dass die Inhalte vom Fileserver kommen.
 - Ein Ordner darf nur von einem Eintrag erfasst werden. Überschneidungen
   (z. B. ein Einzelordner innerhalb eines Unterordner-Eintrags) lehnt
   `validate` ab.
 - `exclude` gibt es nur im Modus `subfolders`: Es nennt Unterordner der 1. Ebene,
   die keine eigene Sammlung werden (ohne Groß-/Kleinschreibung, `*` und `?` als
   Platzhalter erlaubt).
-- `include`, `max_file_size` und `max_delete_ratio` stehen unter `defaults` und
-  lassen sich je Eintrag überschreiben. `include` und `max_file_size` werden an
-  oikb weitergereicht; ohne Angabe überträgt oikb alle Dateien. Einzelne Dateien
-  oder Ordner innerhalb einer Sammlung schließt eine `.oikbignore`-Datei im
-  Quellordner aus, die oikb auswertet. Office-Sperrdateien
+- `include`, `max_file_size`, `max_delete_ratio` und `delete_guard_min_files`
+  stehen unter `defaults` und lassen sich **je Eintrag überschreiben**. Ein Wert
+  am Eintrag ersetzt die Vorgabe vollständig (Listen werden nicht
+  zusammengeführt).
+- `include` ist eine **Positivliste** (Whitelist) von Dateimustern. Verglichen
+  wird ohne Groß-/Kleinschreibung, `*.pdf` trifft also auch `Bericht.PDF`. Ein
+  Muster ohne `/` gilt für den Dateinamen, ein Muster mit `/` für den Pfad
+  innerhalb des Quellordners (z. B. `Handbuch/*.md`). Ohne `include` werden alle
+  Dateitypen übertragen; eine leere Liste lehnt `validate` ab.
+- `max_file_size` begrenzt die Größe je Datei (`512kb`, `200mb`, `1gb` oder
+  Bytes). Die Vorgabe ist **1 GB** und greift damit praktisch nicht; das Limit
+  ist vorbereitet, falls es später gebraucht wird. Zu große Dateien werden
+  übersprungen und als Warnung gemeldet.
+- Den Filter wendet owui-folder-sync auf die von oikb eingelesene Dateiliste an,
+  bevor oikb den Unterschied zur Sammlung berechnet. Eine Datei, die aus dem
+  Filter fällt (z. B. weil `include` enger wird), wird deshalb aus der Sammlung
+  entfernt; der Löschschutz greift auch hier.
+- Einzelne Dateien oder Ordner innerhalb einer Sammlung schließt eine
+  `.oikbignore`-Datei im Quellordner aus, die oikb auswertet. Office-Sperrdateien
   (`~$…`), versteckte Dateien und `Thumbs.db` überspringt oikb ohnehin.
 
 ## Sammlungen und Rechte
@@ -154,26 +198,65 @@ Jeder Quellordner hat einen stabilen Schlüssel: den normalisierten UNC-Pfad
   `C:\ProgramData\owui-folder-sync\state.json`.
 - Zusätzlich trägt die Beschreibung jeder Sammlung eine Markierung
   `[owui-folder-sync:<kurzer Hash des Schlüssels>]`. Geht die lokale Datei
-  verloren, lässt sich die Zuordnung daraus wiederherstellen. Sammlungen ohne
-  diese Markierung fasst das Tool nie an.
+  verloren, stellt der nächste Lauf die Zuordnung daraus wieder her. Sammlungen
+  ohne diese Markierung fasst das Tool nie an.
+- Entfernt jemand die Markierung von Hand, legt das Tool keine zweite Sammlung
+  an, sondern meldet einen Fehler. Abhilfe: Markierung wiederherstellen oder die
+  Sammlung löschen (sie wird dann neu angelegt).
+- Name und Beschreibung werden wie die Rechte deklarativ gesetzt: Ändert sich
+  `name` in der Konfiguration, wird die Sammlung umbenannt, nicht neu angelegt.
 
 ### Rechte
 
 - Besitzer aller Sammlungen ist ein eigenes **Open-WebUI-Dienstkonto mit
   Admin-Rolle**. Damit kann es Gruppen frei Leserechte geben.
 - Je Fachbereich, der synchronisieren möchte, wird eine **eigene AD-Gruppe**
-  angelegt (z. B. `OWUI-KB-Vertrieb`). Diese Gruppen müssen in Open WebUI
-  vorhanden sein, z. B. über die LDAP- oder SSO-Gruppensynchronisation von Open
-  WebUI.
+  angelegt (z. B. `OWUI-KB-Vertrieb`), die ADFS beim Anmelden als Gruppen-Claim
+  mitliefert.
 - Die Rechte werden **deklarativ** gesetzt: Jede Sammlung erhält genau die in
   `read_groups` genannten Gruppen mit Leserecht, nichts weiter. Von Hand in Open
   WebUI ergänzte Rechte werden beim nächsten Lauf wieder entfernt. Schreibrechte
   vergibt das Tool nie.
 
+### Gruppen aus ADFS über OIDC
+
+Die Anwender melden sich per OIDC über ADFS an Open WebUI an. ADFS liefert die
+Gruppen im Token; Open WebUI legt fehlende Gruppen dabei selbst an und trägt den
+Benutzer ein. Die Zuordnung läuft **über den exakten Gruppennamen**
+(geprüft im Quellcode von Open WebUI 0.13.5, `update_user_groups`).
+
+Daraus folgt eine Lücke: Solange sich noch niemand aus einer Gruppe angemeldet
+hat, gibt es die Gruppe in Open WebUI nicht, und das Tool könnte keine
+Leserechte vergeben.
+
+**Entscheidung: Das Tool legt fehlende Gruppen selbst an** (mit exakt dem Namen
+aus `read_groups`, Schalter `create_missing_groups`, Vorgabe an).
+
+- Meldet sich später jemand aus der Gruppe an, findet Open WebUI die Gruppe über
+  den Namen und trägt ihn ein. Es entsteht keine doppelte Gruppe, und die
+  Leserechte gelten ab der ersten Anmeldung.
+- Das funktioniert auch, wenn in Open WebUI das automatische Anlegen von Gruppen
+  (`ENABLE_OAUTH_GROUP_CREATION`) ausgeschaltet ist; dann ist es sogar nötig.
+- Die Alternative „warnen und beim nächsten Lauf erneut versuchen“ hätte die
+  Sammlung bis zur ersten Anmeldung nicht angelegt oder ohne Rechte gelassen und
+  jede Nacht einen Fehler gemeldet.
+- Risiko Tippfehler: Eine falsch geschriebene Gruppe bekäme nie Mitglieder. Das
+  Tool listet deshalb Gruppen ohne Mitglieder in jeder Zusammenfassung auf. Gibt
+  es eine Gruppe, die sich **nur in der Groß-/Kleinschreibung** unterscheidet,
+  legt das Tool nichts an und meldet einen Fehler, weil OIDC exakt vergleicht.
+- Gibt es einen Gruppennamen in Open WebUI mehrfach, wird die Sammlung nicht
+  angefasst und ein Fehler gemeldet.
+- Mit `create_missing_groups: false` wird eine fehlende Gruppe zum Fehler; die
+  betroffene Sammlung wird dann weder angelegt noch geändert.
+
+Wichtig für die Einrichtung: In `read_groups` muss der Name stehen, den ADFS im
+Claim schickt (je nach Claim-Regel z. B. `OWUI-KB-Vertrieb` oder
+`DOMAIN\OWUI-KB-Vertrieb`).
+
 ### Verwaiste Sammlungen
 
-Verschwindet ein Quellordner (gelöscht, umbenannt oder aus `config.yaml`
-entfernt), wird die zugehörige Sammlung **nicht gelöscht**:
+Verschwindet ein Unterordner (gelöscht oder umbenannt) oder wird ein Eintrag
+aus `config.yaml` entfernt, wird die zugehörige Sammlung **nicht gelöscht**:
 
 - Die Beschreibung erhält den Zusatz `VERWAIST seit <Datum>`.
 - Der Lauf protokolliert eine Warnung und führt die Sammlung in der
@@ -184,30 +267,57 @@ Ein umbenannter Unterordner erscheint damit als neue Sammlung (wird neu
 indexiert), die alte bleibt als „verwaist“ bestehen. Taucht der Ordner wieder
 auf, wird die Markierung entfernt und die Sammlung weiter genutzt.
 
+Fehlt dagegen der **konfigurierte Ordner selbst** (Einzelordner oder Wurzel
+eines Unterordner-Eintrags), lässt sich nicht unterscheiden, ob er gelöscht oder
+der Share nur nicht erreichbar ist. Dann wird der Eintrag übersprungen, mit
+Fehler gemeldet und **nichts** als verwaist markiert. Soll so ein Ordner wirklich
+entfallen, wird der Eintrag aus `config.yaml` entfernt. Mit `--source` wird
+ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
+
 ## Ablauf eines Laufs
 
 1. **Konfiguration** laden und prüfen. Bei Fehlern sofort abbrechen.
-2. **Quellordner ermitteln.** Ist ein Wurzelpfad (Share) nicht erreichbar, werden
+2. **Sperre** setzen (nur `run`), API-Key lesen, Open WebUI und Admin-Rolle
+   prüfen. Scheitert das, bricht der Lauf ab (Exit-Code 3).
+3. **Quellordner ermitteln.** Ist ein Wurzelpfad (Share) nicht erreichbar, werden
    alle Sammlungen dieses Eintrags übersprungen. Fehlende Unterordner gelten dann
    **nicht** als verwaist.
-3. **Abgleich in Open WebUI:** fehlende Sammlungen anlegen, Rechte angleichen,
-   verwaiste Sammlungen markieren.
-4. **Probelauf je Sammlung** mit oikb (`dry_run=True`) und **Löschschutz:**
-   - Quellordner leer, aber Sammlung hat Dateien → überspringen, Alarm.
-   - Anteil der zu löschenden Dateien > `max_delete_ratio` → überspringen, Alarm.
-5. **Sync je Sammlung** mit oikb. Die Sammlungen laufen nacheinander; ein Fehler
-   in einer Sammlung stoppt die anderen nicht.
-6. **Zusammenfassung** schreiben und mit passendem Exit-Code beenden.
+4. **Abgleich in Open WebUI:** fehlende Gruppen und Sammlungen anlegen, Name,
+   Beschreibung und Rechte angleichen, verwaiste Sammlungen markieren.
+5. **Je Sammlung** (nacheinander; ein Fehler stoppt die anderen nicht):
+   1. Quellordner **einmal** mit oikb einlesen und nach `include` und
+      `max_file_size` filtern.
+   2. **Probelauf**: oikb berechnet mit derselben Dateiliste, was neu, geändert
+      und gelöscht würde (`sync_diff`, ändert nichts).
+   3. **Löschschutz:**
+      - Quellordner (nach Filter) leer, aber Sammlung hat Dateien →
+        überspringen, Alarm.
+      - Mehr als `max_delete_ratio` der vorhandenen Dateien würden gelöscht und
+        mindestens `delete_guard_min_files` Dateien → überspringen, Alarm. Die
+        Mindestanzahl verhindert, dass kleine Sammlungen bei jeder Aufräumaktion
+        gesperrt werden (2 von 4 Dateien wären schon 50 %).
+   4. **Sync** mit oikb und genau dieser Dateiliste.
+6. **Zustand** speichern, **Zusammenfassung** schreiben und mit passendem
+   Exit-Code beenden.
+
+`owui-folder-sync plan` führt die Schritte 1, 3, 4 und 5.1–5.3 aus, ohne etwas
+zu verändern (auch keine Gruppen), und zeigt das Ergebnis.
 
 Für eine Freigabe nach einem Alarm (z. B. ein Bereich hat bewusst viel
 aufgeräumt) gibt es `owui-folder-sync run --source <name> --allow-mass-delete`.
+`<name>` ist der Name der Sammlung (ohne Groß-/Kleinschreibung).
 
 ### Bekannte Eigenheit von oikb
 
 Kann oikb eine einzelne Datei nicht lesen (z. B. gesperrt oder fehlende
 NTFS-Rechte), bricht der Scan der **ganzen** Sammlung ab. owui-folder-sync
-fängt das ab und meldet Datei und Sammlung. Ziel ist, das Problem zusätzlich
-upstream bei oikb zu melden (Datei überspringen statt abbrechen).
+fängt das ab, meldet Datei und Sammlung und lässt die Sammlung unverändert.
+Das ist für den Löschschutz sogar richtig: Würde die Datei nur übersprungen,
+sähe oikb sie als gelöscht an und entfernte sie aus der Sammlung. Ein Wunsch an
+oikb wäre deshalb „Datei überspringen **und** nicht löschen“.
+
+oikb merkt sich Dateien, die Open WebUI nicht verarbeiten konnte, in einer
+kleinen SQLite-Datei. Sie liegt unter `<state_dir>\oikb\`.
 
 ## Betrieb
 
@@ -230,9 +340,27 @@ ist für Windows-Admins vertraut.
 
 - **Logdatei** im JSON-Format (eine Zeile je Ereignis) unter
   `C:\ProgramData\owui-folder-sync\logs\`, täglich rotiert, 30 Tage aufbewahrt.
-- **Windows-Ereignisprotokoll** (Quelle `owui-folder-sync`): ein Eintrag je Lauf
-  mit Zusammenfassung; Warnungen und Fehler mit eigener Ereignis-ID, damit die
-  vorhandene Überwachung darauf reagieren kann.
+- **Windows-Ereignisprotokoll** (Quelle `owui-folder-sync`, bei der
+  Installation mit `New-EventLog -LogName Application -Source owui-folder-sync`
+  registrieren): ein Eintrag je Lauf mit Zusammenfassung; Warnungen und Fehler
+  mit eigener Ereignis-ID, damit die vorhandene Überwachung darauf reagieren
+  kann.
+
+| Ereignis-ID | Bedeutung |
+| --- | --- |
+| 1000 / 1001 / 1002 | Lauf beendet: alles gut / mit Warnungen / mit Fehlern |
+| 1003 | Lauf abgebrochen |
+| 2001 | Löschschutz hat eine Sammlung gesperrt |
+| 2002 | Sammlung fehlgeschlagen (Datei nicht lesbar, API-Fehler …) |
+| 2003 | Eintrag übersprungen, Ordner/Share nicht erreichbar |
+| 2004 | Problem mit einer Lesegruppe |
+| 2005 | Sammlung verwaist |
+| 2006 | Dateien über dem Größenlimit übersprungen |
+
+- **Alarmkanal:** Alarme laufen über eine kleine Schnittstelle (`alerts.Alerter`
+  mit einer Methode `send`). Heute gehen sie ins Log und ins
+  Ereignisprotokoll. Ein weiterer Kanal (Teams, E-Mail) ist eine zusätzliche
+  Klasse, ohne dass sich der Ablauf ändert.
 - **Exit-Codes** für die Aufgabenplanung:
 
 | Code | Bedeutung |
@@ -242,14 +370,15 @@ ist für Windows-Admins vertraut.
 | 2 | Mindestens eine Sammlung fehlgeschlagen oder durch den Löschschutz übersprungen |
 | 3 | Lauf abgebrochen (Konfiguration fehlerhaft, Open WebUI nicht erreichbar, Sperre) |
 
-- Optional: Benachrichtigung per Webhook (z. B. Teams) bei Code ≥ 2.
+- Später optional: Benachrichtigung per Webhook (z. B. Teams) oder E-Mail bei
+  Code ≥ 2, siehe Alarmkanal oben.
 
 ## Tests
 
 | Ebene | Inhalt | Wo |
 | --- | --- | --- |
 | Unit-Tests (pytest) | Konfiguration, Ordnerermittlung, Namensschema, Löschschutz, Zustand; Open WebUI und oikb gemockt | lokal und in GitHub Actions |
-| Integrationstest | Echte Open WebUI (gepinnte Version) in Docker, Testordner auf der Platte; prüft Anlegen, Rechte, Sync, Löschung, verwaist, Löschschutz | GitHub Actions bzw. Cloud-Sandbox |
+| Integrationstest | Echte Open WebUI (`openwebui/open-webui:0.13.5`) in Docker, Testordner auf der Platte; prüft Anlegen, Gruppen, Rechte, Sync, Filter, Löschung, verwaist, Löschschutz, nicht erreichbaren Share, verlorenen Zustand | GitHub Actions (eigener Job) bzw. lokal mit `OWUI_TEST_URL` |
 | Abnahme auf Windows | UNC-Pfade, gMSA, Aufgabenplanung, Ereignisprotokoll gegen eine Test-Instanz | einmalig und vor größeren Updates auf einem Test-Server |
 
 Ein Samba-Container ist für die Integrationstests nicht nötig: oikb sieht nur
@@ -257,8 +386,11 @@ einen Dateipfad. Die Windows-spezifischen Teile werden in der Abnahme geprüft.
 
 ## Offene Punkte
 
-- Welche Dateitypen und welche Maximalgröße sollen übertragen werden? Die Werte
-  im Beispiel oben sind ein Vorschlag.
-- Auf welchem Weg kommen die AD-Gruppen nach Open WebUI (LDAP oder SSO)? Das
-  muss vor dem ersten Bereich eingerichtet sein.
-- Welcher Kanal für Alarme (nur Ereignisprotokoll oder zusätzlich Teams/E-Mail)?
+- Welcher zusätzliche Kanal für Alarme (Teams, E-Mail)? Die Schnittstelle ist
+  vorbereitet, heute gibt es Log und Ereignisprotokoll.
+- Welche Dateitypen genau in die Positivliste gehören, legen die Bereiche fest;
+  die Werte im Beispiel sind ein Vorschlag.
+
+Entschieden (Dezember 2026): Dateitypen als Positivliste, global und je Eintrag;
+Größenlimit global und je Eintrag mit sehr hoher Vorgabe (1 GB); Gruppen kommen
+per OIDC aus ADFS, fehlende Gruppen legt das Tool vorab an.
