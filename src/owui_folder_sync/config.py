@@ -165,6 +165,11 @@ class Source(_Strict):
     read_groups: Annotated[list[NonEmptyStr], Field(min_length=1)]
     exclude: list[NonEmptyStr] = Field(default_factory=list)
     description: NonEmptyStr | None = None
+    adopt: NonEmptyStr | dict[NonEmptyStr, NonEmptyStr] | None = None
+    """Vorhandene, von Hand angelegte Sammlung übernehmen (ID aus Open WebUI).
+
+    Modus ``folder``: eine ID. Modus ``subfolders``: Zuordnung Unterordnername → ID.
+    """
 
     # optionale Überschreibungen der Vorgaben
     include: list[NonEmptyStr] | None = None
@@ -229,7 +234,33 @@ class Source(_Strict):
                     "'exclude' gilt nur im Modus 'subfolders'. Einzelne Dateien im "
                     "Ordner lassen sich über eine .oikbignore-Datei ausschließen"
                 )
+            if isinstance(self.adopt, dict):
+                raise ValueError(
+                    "'adopt' ist im Modus 'folder' die ID einer Sammlung, keine Zuordnung"
+                )
+        if self.mode is Mode.SUBFOLDERS and isinstance(self.adopt, str):
+            raise ValueError(
+                "'adopt' ist im Modus 'subfolders' eine Zuordnung Unterordner → Sammlungs-ID, "
+                'z. B. adopt: {"Anlage-A": "<ID>"}'
+            )
+        if isinstance(self.adopt, dict):
+            lowered = [k.lower() for k in self.adopt]
+            if len(set(lowered)) != len(lowered):
+                raise ValueError("'adopt' nennt einen Unterordner mehrfach")
         return self
+
+    def adopt_ids(self) -> list[str]:
+        if self.adopt is None:
+            return []
+        return [self.adopt] if isinstance(self.adopt, str) else list(self.adopt.values())
+
+    def adopt_for(self, subfolder: str | None = None) -> str | None:
+        """Zu übernehmende Sammlungs-ID für diesen Ordner (Unterordner ohne Groß-/Klein)."""
+        if self.adopt is None or isinstance(self.adopt, str):
+            return self.adopt
+        if subfolder is None:
+            return None
+        return next((v for k, v in self.adopt.items() if k.lower() == subfolder.lower()), None)
 
     @property
     def key(self) -> str:
@@ -312,8 +343,17 @@ class Config(_Strict):
                         "nur von einem Eintrag erfasst werden"
                     )
 
+        adopt_seen: dict[str, int] = {}
+        for i, src in enumerate(self.sources):
+            for kb_id in src.adopt_ids():
+                other = adopt_seen.setdefault(kb_id, i)
+                if other != i or src.adopt_ids().count(kb_id) > 1:
+                    errors.append(
+                        f"sources[{i}]: Sammlung {kb_id!r} soll mehrfach übernommen werden"
+                    )
+
         if errors:
-            raise ValueError("\n".join(errors))
+            raise ValueError("\n".join(dict.fromkeys(errors)))
         return self
 
     def settings_for(self, source: Source) -> SyncSettings:

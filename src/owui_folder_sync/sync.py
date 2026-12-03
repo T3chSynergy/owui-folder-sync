@@ -8,6 +8,7 @@ vom selben Stand ausgehen.
 from __future__ import annotations
 
 import os
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -97,11 +98,20 @@ class Preview:
     modified: int
     deleted: int
     unchanged: int
+    moved: int = 0
+    """Gelöschte Dateien, die unter gleichem Namen an anderer Stelle neu hochgeladen werden."""
+    removed_names: tuple[str, ...] = ()
+    """Dateinamen, die wirklich aus der Sammlung verschwinden (gelöscht, nicht verschoben)."""
 
     @property
     def existing(self) -> int:
         """Dateien, die heute in der Sammlung liegen (soweit fertig verarbeitet)."""
         return self.deleted + self.modified + self.unchanged
+
+    @property
+    def removed(self) -> int:
+        """Dateien, deren Inhalt aus der Sammlung verschwindet."""
+        return self.deleted - self.moved
 
 
 def preview(client: OikbClient, kb_id: str | None, manifest: list[ManifestEntry]) -> Preview:
@@ -109,11 +119,26 @@ def preview(client: OikbClient, kb_id: str | None, manifest: list[ManifestEntry]
     if kb_id is None:
         return Preview(added=len(manifest), modified=0, deleted=0, unchanged=0)
     diff: dict[str, Any] = client.sync_diff(kb_id, [e.to_dict() for e in manifest])
+    # Open WebUI vergleicht über (Ordner, Dateiname). Liegt eine Datei in der Sammlung
+    # an anderer Stelle (z. B. von Hand flach hochgeladen), ist sie „gelöscht“ und
+    # „neu“ zugleich. Das zählt nicht als Verlust.
+    pending = Counter(str(a.get("filename", "")).lower() for a in diff.get("added", []))
+    moved = 0
+    removed: list[str] = []
+    for d in diff.get("deleted", []):
+        name = str(d.get("filename", ""))
+        if pending[name.lower()] > 0:
+            pending[name.lower()] -= 1
+            moved += 1
+        else:
+            removed.append(name)
     return Preview(
         added=len(diff.get("added", [])),
         modified=len(diff.get("modified", [])),
         deleted=len(diff.get("deleted", [])),
         unchanged=int(diff.get("unmodified_count", 0)),
+        moved=moved,
+        removed_names=tuple(sorted(removed, key=str.lower)),
     )
 
 
@@ -124,12 +149,12 @@ def check_delete_guard(p: Preview, files_in_source: int, settings: SyncSettings)
             f"Quellordner ist leer (nach Filter), die Sammlung enthält aber {p.existing} "
             "Datei(en). Sammlung bleibt unverändert"
         )
-    if p.deleted == 0 or p.existing == 0:
+    if p.removed == 0 or p.existing == 0:
         return None
-    ratio = p.deleted / p.existing
-    if p.deleted >= settings.delete_guard_min_files and ratio > settings.max_delete_ratio:
+    ratio = p.removed / p.existing
+    if p.removed >= settings.delete_guard_min_files and ratio > settings.max_delete_ratio:
         return (
-            f"{p.deleted} von {p.existing} Dateien ({ratio:.0%}) würden gelöscht, erlaubt sind "
+            f"{p.removed} von {p.existing} Dateien ({ratio:.0%}) würden gelöscht, erlaubt sind "
             f"höchstens {settings.max_delete_ratio:.0%}. Sammlung bleibt unverändert; Freigabe "
             "mit 'run --source <Name> --allow-mass-delete'"
         )

@@ -82,6 +82,9 @@ Entscheidungen:
   ADFS nach Open WebUI; fehlt eine Gruppe noch (niemand hat sich angemeldet),
   legt das Tool sie mit exakt diesem Namen an. Besitzer der Sammlungen ist ein
   Admin-Dienstkonto.
+- **Vorhandene Sammlungen** lassen sich über `adopt` (ID der Sammlung)
+  übernehmen; Dateien mit gleichem Namen, Ordner und Inhalt werden dabei nicht
+  neu hochgeladen. `plan` zeigt vorher genau, was sich ändert.
 - **Dateitypen** als Positivliste und ein **Größenlimit** (Vorgabe 1 GB), beides
   global und je Eintrag einstellbar.
 - **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA.

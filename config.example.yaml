@@ -27,6 +27,9 @@ sources:
     read_groups: ["OWUI-KB-Vertrieb"]
     # optional: Beschreibung der Sammlung in Open WebUI
     description: "Vertriebshandbuch mit Preisen, Prozessen und Vorlagen"
+    # optional: vorhandene, von Hand angelegte Sammlung übernehmen (ID aus Open WebUI);
+    # im Modus "subfolders" eine Zuordnung Unterordner → ID. Vorher "plan" ansehen!
+    # adopt: "3f0c1a2b-…"
 
   # Modus "subfolders": jeder Unterordner der 1. Ebene wird eine Sammlung
   - name: "Technik – {subfolder}"

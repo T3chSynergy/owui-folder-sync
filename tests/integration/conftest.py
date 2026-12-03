@@ -11,7 +11,8 @@ Start (gleiches Image wie in GitHub Actions)::
 Ohne ``OWUI_TEST_URL`` werden die Tests übersprungen. Das erste Konto in einer
 frischen Open WebUI wird Admin; die Tests legen es bei Bedarf an und holen sich
 einen API-Key. Achtung: Die Tests löschen am Ende alle Sammlungen mit
-owui-folder-sync-Markierung und alle Gruppen mit dem Präfix ``IT-``. Nie gegen
+owui-folder-sync-Markierung oder dem Namensanfang ``IT Hand`` und alle Gruppen
+mit dem Präfix ``IT-``. Nie gegen
 eine produktive Instanz laufen lassen.
 """
 
@@ -41,6 +42,7 @@ ADMIN = {
     "password": "It-Test-1234!",
 }
 GROUP_PREFIX = "IT-"
+HAND_PREFIX = "IT Hand"
 
 pytestmark = pytest.mark.integration
 
@@ -121,6 +123,37 @@ class Api:
         data = self.get(f"/api/v1/knowledge/{kb_id}/files", params={"limit": 500})
         return sorted(f["filename"] for f in data["items"])
 
+    def file_ids(self, kb_id: str) -> dict[str, str]:
+        data = self.get(f"/api/v1/knowledge/{kb_id}/files", params={"limit": 500})
+        return {f["filename"]: f["id"] for f in data["items"]}
+
+    def hand_made(
+        self, name: str, files: dict[str, bytes], grants: list[dict[str, str]] | None = None
+    ) -> str:
+        """Sammlung wie von Hand in der Oberfläche anlegen: flach, ohne Markierung."""
+        assert name.startswith(HAND_PREFIX)
+        kb_id = str(
+            self.post(
+                "/api/v1/knowledge/create",
+                {"name": name, "description": "von Hand gepflegt", "access_grants": grants or []},
+            )["id"]
+        )
+        for filename, content in files.items():
+            r = self.http.post("/api/v1/files/", files={"file": (filename, content, "text/plain")})
+            r.raise_for_status()
+            file_id = r.json()["id"]
+            deadline = time.monotonic() + 120
+            while True:  # Verarbeitung läuft im Hintergrund
+                added = self.http.post(
+                    f"/api/v1/knowledge/{kb_id}/file/add", json={"file_id": file_id}
+                )
+                if added.status_code == 200:
+                    break
+                if time.monotonic() > deadline:
+                    added.raise_for_status()
+                time.sleep(1)
+        return kb_id
+
     def wait_processed(self, timeout: float = 180) -> None:
         """Warten, bis Open WebUI alle hochgeladenen Dateien verarbeitet hat."""
         deadline = time.monotonic() + timeout
@@ -131,8 +164,9 @@ class Api:
                 time.sleep(1)
 
     def cleanup(self) -> None:
-        for kb in self.managed().values():
-            self.http.delete(f"/api/v1/knowledge/{kb['id']}/delete").raise_for_status()
+        for kb in self.knowledge():
+            if marker_of(kb["description"] or "") or kb["name"].startswith(HAND_PREFIX):
+                self.http.delete(f"/api/v1/knowledge/{kb['id']}/delete").raise_for_status()
         for name, g in self.groups().items():
             if name.startswith(GROUP_PREFIX) or name.lower().startswith(GROUP_PREFIX.lower()):
                 self.http.delete(f"/api/v1/groups/id/{g['id']}/delete").raise_for_status()
