@@ -1,0 +1,28 @@
+# Beispielkonfiguration für owui-folder-sync. Keine Geheimnisse eintragen!
+# Prüfen mit: owui-folder-sync --config config.example.yaml validate
+# Aufbau und Regeln: docs/architecture.md, Abschnitt "Konfiguration".
+
+openwebui:
+  url: https://openwebui.example.local
+  # API-Key des Admin-Dienstkontos, mit DPAPI für das gMSA verschlüsselt
+  api_key_file: C:\ProgramData\owui-folder-sync\api-key.dpapi
+
+defaults:
+  # Dateitypen und Maximalgröße sind noch offen; die Werte sind ein Vorschlag.
+  include: ["*.pdf", "*.docx", "*.xlsx", "*.pptx", "*.txt", "*.md"]
+  max_file_size: 50mb
+  max_delete_ratio: 0.3  # mehr als 30 % Löschungen → Sammlung nicht anfassen
+
+sources:
+  # Modus "folder": ein Ordner wird genau eine Sammlung
+  - name: "Vertrieb – Handbuch"
+    path: \\fs01\Vertrieb\Handbuch
+    mode: folder
+    read_groups: ["OWUI-KB-Vertrieb"]
+
+  # Modus "subfolders": jeder Unterordner der 1. Ebene wird eine Sammlung
+  - name: "Technik – {subfolder}"
+    path: \\fs01\Technik\Doku
+    mode: subfolders
+    exclude: ["_Archiv", "Vorlagen"]
+    read_groups: ["OWUI-KB-Technik"]

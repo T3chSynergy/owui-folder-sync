@@ -1,7 +1,7 @@
 # Prüft jeden Pull Request (und Pushes auf main).
 # Die eigentlichen Prüfungen stehen in .pre-commit-config.yaml und lassen sich
-# lokal genauso ausführen. Für Sprach-spezifische Linter/Tests später einfach
-# weitere Jobs in dieser Datei ergänzen.
+# lokal genauso ausführen. Der Job "Python" prüft Typen (mypy) und führt die
+# Tests (pytest) mit den gesperrten Abhängigkeiten aus uv.lock aus.
 name: PR-Checks
 
 on:
@@ -44,3 +44,27 @@ jobs:
 
       - name: Prüfungen ausführen
         run: pre-commit run --all-files --show-diff-on-failure --color=always
+
+  python:
+    name: Python (Typen & Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: uv einrichten
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Abhängigkeiten installieren (laut uv.lock)
+        run: uv sync --locked
+
+      - name: Typprüfung (mypy)
+        run: uv run mypy
+
+      - name: Tests (pytest)
+        run: uv run pytest --cov --cov-report=term-missing

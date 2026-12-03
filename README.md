@@ -3,8 +3,8 @@
 Tägliche Einweg-Synchronisation von Ordnern auf unseren Fileservern in
 Wissenssammlungen (Knowledge Collections) von [Open WebUI](https://openwebui.com).
 
-> **Status:** Frühe Planungsphase. Es gibt noch keinen lauffähigen Code; dieses
-> README beschreibt das Ziel und die bisher getroffenen Entscheidungen.
+> **Status:** Im Aufbau. Bisher gibt es das Projektgerüst und die Prüfung der
+> Konfiguration (`owui-folder-sync validate`). Der eigentliche Sync folgt.
 
 ## Worum geht es?
 
@@ -77,20 +77,48 @@ Entscheidungen:
   sind. Besitzer der Sammlungen ist ein Admin-Dienstkonto.
 - **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA.
 
-## Mitarbeit
+## Entwicklung
 
-Jeder Pull Request wird automatisch per GitHub Actions geprüft (Markdown, YAML,
-Workflow-Dateien, Datei-Hygiene und Suche nach versehentlich eingecheckten
-Geheimnissen). Dieselben Prüfungen lassen sich lokal ausführen:
+Voraussetzungen: Python 3.12 und [uv](https://docs.astral.sh/uv/).
 
 ```bash
-pip install pre-commit
-pre-commit install          # prüft künftig automatisch vor jedem Commit
-pre-commit run --all-files  # einmalig alle Dateien prüfen
+uv sync                      # virtuelle Umgebung inkl. Entwicklungswerkzeugen anlegen
+uv run owui-folder-sync --config config.example.yaml validate
+uv run pytest                # Tests
+uv run mypy                  # Typprüfung
+uv run ruff check .          # Linter
+uv run ruff format .         # Formatierung
 ```
 
-Sobald eine Programmiersprache festgelegt ist, werden Linter und Tests dafür in
-`.pre-commit-config.yaml` bzw. `.github/workflows/pr-checks.yml` ergänzt.
+Die Konfiguration ist in [config.example.yaml](config.example.yaml) und in
+[docs/architecture.md](docs/architecture.md#konfiguration) beschrieben. Ohne
+`--config` liest das Tool die Datei aus der Umgebungsvariable
+`OWUI_FOLDER_SYNC_CONFIG`, sonst `C:\ProgramData\owui-folder-sync\config.yaml`
+(unter Windows) bzw. `config.yaml` im aktuellen Ordner.
+
+### Befehle
+
+| Befehl | Zweck | Stand |
+| --- | --- | --- |
+| `validate` | Konfiguration prüfen und zusammenfassen, ohne Open WebUI anzufassen | ✅ |
+| `plan` | Zeigen, was ein Lauf ändern würde | folgt |
+| `run [--source NAME] [--allow-mass-delete]` | Synchronisation ausführen | folgt |
+
+Exit-Codes: 0 = alles in Ordnung, 1 = Warnungen, 2 = einzelne Sammlungen
+fehlgeschlagen, 3 = Lauf abgebrochen (z. B. Konfiguration fehlerhaft).
+
+## Mitarbeit
+
+Jeder Pull Request wird automatisch per GitHub Actions geprüft: Python (ruff,
+mypy, pytest), Markdown, YAML, Workflow-Dateien, Datei-Hygiene und Suche nach
+versehentlich eingecheckten Geheimnissen. Dieselben Prüfungen lassen sich lokal
+ausführen:
+
+```bash
+uvx pre-commit install          # prüft künftig automatisch vor jedem Commit
+uvx pre-commit run --all-files  # einmalig alle Dateien prüfen
+uv run mypy && uv run pytest    # Typen und Tests (laufen nicht im pre-commit-Hook)
+```
 
 ## Lizenz
 

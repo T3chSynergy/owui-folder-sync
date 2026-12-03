@@ -1,5 +1,6 @@
 # Prüfungen für jeden Commit (lokal) und jeden Pull Request (GitHub Actions).
-# Neue Prüfungen (z. B. Linter für die künftige Programmiersprache) hier ergänzen.
+# Typprüfung (mypy) und Tests (pytest) laufen im eigenen Job "Python" in
+# .github/workflows/pr-checks.yml, weil sie die Projekt-Abhängigkeiten brauchen.
 # Versionen aktualisieren: pre-commit autoupdate
 repos:
   # Allgemeine Datei-Hygiene
@@ -19,6 +20,14 @@ repos:
         args: [--fix=no]
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
+
+  # Python: Linter und Formatierung (Regeln in pyproject.toml)
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+        args: [--check]
 
   # Markdown
   - repo: https://github.com/DavidAnson/markdownlint-cli2
