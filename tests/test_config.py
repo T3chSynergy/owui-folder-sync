@@ -8,6 +8,7 @@ import pytest
 from owui_folder_sync.config import (
     ConfigError,
     Mode,
+    SyncSettings,
     is_same_or_inside,
     load_config,
     parse_config,
@@ -58,14 +59,21 @@ def test_defaults_section_is_optional(valid_data: dict[str, Any]) -> None:
     config = parse_config(valid_data)
 
     settings = config.settings_for(config.sources[0])
-    assert settings.include is None  # offen: ohne Angabe überträgt oikb alles
-    assert settings.max_file_size is None
+    assert settings.include is None  # ohne Positivliste: alle Dateitypen
+    assert settings.max_file_size == 1024**3  # Vorgabe sehr hoch: 1 GB
     assert settings.max_delete_ratio == 0.3
+    assert settings.delete_guard_min_files == 5
+    assert config.openwebui.create_missing_groups is True
 
 
 def test_source_overrides_defaults(valid_data: dict[str, Any]) -> None:
     valid_data["sources"][0].update(
-        {"include": ["*.pdf"], "max_file_size": "1gb", "max_delete_ratio": 0.5}
+        {
+            "include": ["*.pdf"],
+            "max_file_size": "1gb",
+            "max_delete_ratio": 0.5,
+            "delete_guard_min_files": 0,
+        }
     )
     config = parse_config(valid_data)
 
@@ -73,6 +81,7 @@ def test_source_overrides_defaults(valid_data: dict[str, Any]) -> None:
     assert overridden.include == ["*.pdf"]
     assert overridden.max_file_size == 1024**3
     assert overridden.max_delete_ratio == 0.5
+    assert overridden.delete_guard_min_files == 0
 
     inherited = config.settings_for(config.sources[1])
     assert inherited.include == ["*.pdf", "*.docx"]
@@ -383,3 +392,39 @@ def test_load_does_not_execute_yaml_tags(tmp_path: Path) -> None:
     file.write_text("x: !!python/object/apply:os.system ['echo boom']\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="YAML-Fehler"):
         load_config(file)
+
+
+def test_empty_include_list_is_rejected(valid_data: dict[str, Any]) -> None:
+    valid_data["sources"][0]["include"] = []
+    assert_error(valid_data, "sources[0].include: Leere Liste würde alle Dateien ausschließen")
+
+
+@pytest.mark.parametrize(
+    ("include", "path", "expected"),
+    [
+        (None, "irgendwas.exe", True),
+        (["*.pdf"], "Bericht.PDF", True),
+        (["*.pdf"], "Ordner/Unterordner/bericht.pdf", True),
+        (["*.pdf"], "bericht.pdf.exe", False),
+        (["*.PDF", "*.docx"], "a/b.Docx", True),
+        (["Handbuch/*.md"], "handbuch/kapitel.md", True),
+        (["Handbuch/*.md"], "andere/kapitel.md", False),
+        (["Handbuch\\*.md"], "Handbuch/kapitel.md", True),
+    ],
+)
+def test_include_whitelist(include: list[str] | None, path: str, expected: bool) -> None:
+    settings = SyncSettings(
+        include=include, max_file_size=1, max_delete_ratio=0.3, delete_guard_min_files=5
+    )
+    assert settings.is_included(path) is expected
+
+
+def test_find_source_ignores_case(valid_data: dict[str, Any]) -> None:
+    config = parse_config(valid_data)
+    assert config.find_source("vertrieb – handbuch") is config.sources[0]
+    assert config.find_source("gibt es nicht") is None
+
+
+def test_unknown_bool_value(valid_data: dict[str, Any]) -> None:
+    valid_data["openwebui"]["create_missing_groups"] = "vielleicht"
+    assert_error(valid_data, "openwebui.create_missing_groups: true oder false erwartet")

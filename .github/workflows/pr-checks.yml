@@ -68,3 +68,40 @@ jobs:
 
       - name: Tests (pytest)
         run: uv run pytest --cov --cov-report=term-missing
+
+  integration:
+    name: Integrationstest (Open WebUI in Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Gleiche Version wie in tests/integration/conftest.py; oikb 0.6.1 braucht ≥ 0.9.6.
+      OWUI_IMAGE: openwebui/open-webui:0.13.5
+      OWUI_TEST_URL: http://localhost:3000
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Open WebUI starten
+        run: >-
+          docker run -d --name owui -p 3000:8080
+          -e WEBUI_SECRET_KEY=test -e ENABLE_API_KEYS=true
+          -e OFFLINE_MODE=true -e HF_HUB_OFFLINE=1
+          -e ENABLE_OLLAMA_API=false -e ENABLE_OPENAI_API=false
+          "$OWUI_IMAGE"
+
+      - name: uv einrichten
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Abhängigkeiten installieren (laut uv.lock)
+        run: uv sync --locked
+
+      - name: Integrationstests
+        run: uv run pytest tests/integration -v
+
+      - name: Open-WebUI-Log bei Fehlern
+        if: failure()
+        run: docker logs owui 2>&1 | tail -200

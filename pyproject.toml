@@ -11,6 +11,7 @@ dependencies = [
   # offiziell dokumentierte Schnittstelle. Pin erst nach dem Integrationstest anheben.
   "oikb==0.6.1",
   "pydantic>=2.14,<3",
+  "httpx>=0.28,<1",
   "pyyaml>=6.0.2,<7",
 ]
 
@@ -64,6 +65,9 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config", "-ra"]
+markers = [
+  "integration: braucht eine echte Open WebUI (OWUI_TEST_URL), siehe tests/integration/conftest.py",
+]
 
 [tool.coverage.run]
 source = ["owui_folder_sync"]

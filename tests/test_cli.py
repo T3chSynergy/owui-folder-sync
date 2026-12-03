@@ -20,7 +20,7 @@ def test_validate_ok(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Konfiguration gültig: 2 Eintrag/Einträge" in out
     assert "Technik – {subfolder} [Unterordner]" in out
     assert "Ausgenommen: _Archiv, Vorlagen" in out
-    assert "Löschschutz: ab 30% Löschungen" in out
+    assert "Löschschutz: über 30% Löschungen (mindestens 5 Dateien)" in out
 
 
 def test_validate_invalid_config(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -48,14 +48,6 @@ def test_default_config_path(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cli.default_config_path() == cli.WINDOWS_DEFAULT_CONFIG
     monkeypatch.setattr(os, "name", "posix")
     assert cli.default_config_path() == "config.yaml"
-
-
-@pytest.mark.parametrize("command", [["plan"], ["run"], ["run", "--source", "X"]])
-def test_not_implemented_commands_abort(
-    command: list[str], capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert cli.main(["--config", EXAMPLE, *command]) == ExitCode.ABORTED
-    assert "noch nicht umgesetzt" in capsys.readouterr().err
 
 
 def test_plan_checks_config_first(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

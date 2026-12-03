@@ -109,24 +109,53 @@ class _Strict(BaseModel):
 class OpenWebUISettings(_Strict):
     url: AnyHttpUrl
     api_key_file: NonEmptyStr
+    create_missing_groups: bool = True
+    """Fehlende Lesegruppen in Open WebUI anlegen (siehe docs/architecture.md, „Gruppen“)."""
+    timeout: float = Field(default=120.0, gt=0)
+    """Zeitlimit je API-Aufruf in Sekunden."""
+
+
+DEFAULT_MAX_FILE_SIZE = 1024**3
+"""Vorgabe für ``max_file_size``: 1 GB, also praktisch ohne Grenze."""
+
+
+class RuntimeSettings(_Strict):
+    """Ablageorte für Zustand, Sperrdatei und Logs. Ohne Angabe gelten die Standardorte."""
+
+    state_dir: NonEmptyStr | None = None
+    log_dir: NonEmptyStr | None = None
+
+
+def _check_include(value: list[str] | None) -> list[str] | None:
+    if value is not None and not value:
+        raise ValueError(
+            "Leere Liste würde alle Dateien ausschließen; ohne Angabe gelten alle Dateitypen"
+        )
+    return value
 
 
 class SyncDefaults(_Strict):
     """Vorgaben für alle Einträge; jeder Eintrag kann sie einzeln überschreiben.
 
-    ``include`` und ``max_file_size`` sind bewusst ohne Vorgabe: Welche Dateitypen
-    und welche Maximalgröße übertragen werden, ist noch offen (siehe
-    docs/architecture.md). Ohne Angabe überträgt oikb alle Dateien.
+    ``include`` ist eine Positivliste (Whitelist) von Dateimustern wie ``*.pdf``.
+    Ohne Angabe werden alle Dateitypen übertragen. ``max_file_size`` ist
+    standardmäßig sehr hoch (1 GB) und greift damit praktisch nicht.
     """
 
     include: list[NonEmptyStr] | None = None
-    max_file_size: int | None = None
+    max_file_size: int = DEFAULT_MAX_FILE_SIZE
     max_delete_ratio: float = Field(default=0.3, ge=0.0, le=1.0)
+    delete_guard_min_files: int = Field(default=5, ge=0)
 
     @field_validator("max_file_size", mode="before")
     @classmethod
     def _parse_size(cls, value: Any) -> Any:
         return None if value is None else parse_size(value)
+
+    @field_validator("include")
+    @classmethod
+    def _include_not_empty(cls, value: list[str] | None) -> list[str] | None:
+        return _check_include(value)
 
 
 class Source(_Strict):
@@ -135,16 +164,23 @@ class Source(_Strict):
     mode: Mode
     read_groups: Annotated[list[NonEmptyStr], Field(min_length=1)]
     exclude: list[NonEmptyStr] = Field(default_factory=list)
+    description: NonEmptyStr | None = None
 
     # optionale Überschreibungen der Vorgaben
     include: list[NonEmptyStr] | None = None
     max_file_size: int | None = None
     max_delete_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    delete_guard_min_files: int | None = Field(default=None, ge=0)
 
     @field_validator("max_file_size", mode="before")
     @classmethod
     def _parse_size(cls, value: Any) -> Any:
         return None if value is None else parse_size(value)
+
+    @field_validator("include")
+    @classmethod
+    def _include_not_empty(cls, value: list[str] | None) -> list[str] | None:
+        return _check_include(value)
 
     @field_validator("path")
     @classmethod
@@ -221,12 +257,31 @@ class SyncSettings(_Strict):
     """Für einen Eintrag wirksame Einstellungen (Vorgaben plus Überschreibungen)."""
 
     include: list[str] | None
-    max_file_size: int | None
+    max_file_size: int
     max_delete_ratio: float
+    delete_guard_min_files: int
+
+    def is_included(self, relative_path: str) -> bool:
+        """True, wenn die Datei laut Positivliste ``include`` übertragen wird.
+
+        Vergleich ohne Groß-/Kleinschreibung (``*.pdf`` trifft auch ``Bericht.PDF``).
+        Muster ohne ``/`` gelten für den Dateinamen, Muster mit ``/`` für den Pfad
+        relativ zum Quellordner (mit ``/`` als Trenner).
+        """
+        if self.include is None:
+            return True
+        path = relative_path.lower()
+        name = path.rsplit("/", 1)[-1]
+        for pattern in self.include:
+            pat = pattern.lower().replace("\\", "/")
+            if fnmatch.fnmatchcase(path if "/" in pat else name, pat):
+                return True
+        return False
 
 
 class Config(_Strict):
     openwebui: OpenWebUISettings
+    runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     defaults: SyncDefaults = Field(default_factory=SyncDefaults)
     sources: Annotated[list[Source], Field(min_length=1)]
 
@@ -273,7 +328,16 @@ class Config(_Strict):
                 if source.max_delete_ratio is not None
                 else d.max_delete_ratio
             ),
+            delete_guard_min_files=(
+                source.delete_guard_min_files
+                if source.delete_guard_min_files is not None
+                else d.delete_guard_min_files
+            ),
         )
+
+    def find_source(self, name: str) -> Source | None:
+        """Eintrag mit diesem Namen (ohne Groß-/Kleinschreibung)."""
+        return next((s for s in self.sources if s.name.lower() == name.lower()), None)
 
 
 # --------------------------------------------------------------------------- #
@@ -317,6 +381,11 @@ _MESSAGES = {
     "url_parsing": "Ungültige URL",
     "url_scheme": "URL muss mit http:// oder https:// beginnen",
     "model_type": "Abschnitt mit Schlüsseln erwartet",
+    "bool_parsing": "true oder false erwartet",
+    "bool_type": "true oder false erwartet",
+    "int_parsing": "Ganze Zahl erwartet",
+    "int_type": "Ganze Zahl erwartet",
+    "greater_than": "Muss größer als 0 sein",
 }
 
 
