@@ -1,0 +1,33 @@
+# Lokale Konfiguration und Geheimnisse – niemals einchecken
+.env
+.env.*
+!.env.example
+*.local.yaml
+*.local.yml
+*.local.json
+secrets/
+
+# Logs und Laufzeitdaten
+logs/
+*.log
+state/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Editoren / Betriebssysteme
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
