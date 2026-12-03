@@ -79,7 +79,7 @@ Entscheidungen:
 
 ## Entwicklung
 
-Voraussetzungen: Python 3.12 und [uv](https://docs.astral.sh/uv/).
+Voraussetzungen: Python 3.14 und [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync                      # virtuelle Umgebung inkl. Entwicklungswerkzeugen anlegen

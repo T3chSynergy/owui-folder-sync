@@ -5,7 +5,7 @@ description = "Tägliche Einweg-Synchronisation von Fileserver-Ordnern in Open-W
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.14"
 dependencies = [
   # oikb ist exakt gepinnt: Wir nutzen run_sync() als Bibliothek, das ist keine
   # offiziell dokumentierte Schnittstelle. Pin erst nach dem Integrationstest anheben.
@@ -35,7 +35,7 @@ packages = ["src/owui_folder_sync"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py314"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
@@ -51,7 +51,7 @@ ignore = [
 "tests/**" = ["S101"]  # assert ist in pytest der Normalfall
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 strict = true
 files = ["src", "tests"]
 plugins = ["pydantic.mypy"]

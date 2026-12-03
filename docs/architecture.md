@@ -82,8 +82,8 @@ Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über o
 
 ### Sprache und Laufzeit
 
-- **Python 3.12**, weil oikb ein Python-Paket ist (≥ 3.11) und direkt als
-  Bibliothek eingebunden werden kann.
+- **Python** (aktuell 3.14), weil oikb ein Python-Paket ist (≥ 3.11) und direkt
+  als Bibliothek eingebunden werden kann.
 - oikb wird **auf eine exakte Version gepinnt**. Wir nutzen seine Python-Funktion
   `run_sync(client, FilesystemConnector(pfad), kb_id, dry_run=…)`. Sie liefert ein
   strukturiertes Ergebnis (hinzugefügt, geändert, gelöscht, Fehler), sodass wir
