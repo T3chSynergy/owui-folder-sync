@@ -320,16 +320,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $python = 'C:\Program Files\owui-folder-sync\venv\Scripts\python.exe'
           $mock = Join-Path $PWD 'tests\windows\mock_openwebui.py'
-          Start-Process -FilePath $python `
-            -ArgumentList "`"$mock`"", '--port', $env:MOCK_PORT, '--api-key', $env:OWUI_TEST_KEY `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\mock.log" -RedirectStandardError "$env:RUNNER_TEMP\mock.err.log"
+          $log = "$env:RUNNER_TEMP\mock.log"
+          # Ueber WMI starten: Prozesse aus Start-Process beendet der Runner am Ende des Schritts.
+          $cmd = 'cmd.exe /c ""{0}" "{1}" --port {2} --api-key {3} > "{4}" 2>&1"' -f
+            $python, $mock, $env:MOCK_PORT, $env:OWUI_TEST_KEY, $log
+          $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }
+          if ($r.ReturnValue -ne 0) { throw "Win32_Process.Create: $($r.ReturnValue)" }
           for ($i = 0; $i -lt 30; $i++) {
             try { Invoke-RestMethod "http://127.0.0.1:$env:MOCK_PORT/health" | Out-Null }
             catch { Start-Sleep -Seconds 1; continue }
             Write-Host 'Attrappe laeuft.'
             exit 0
           }
-          Get-Content "$env:RUNNER_TEMP\mock.err.log" -ErrorAction SilentlyContinue
+          Get-Content $log -ErrorAction SilentlyContinue
           throw 'Attrappe startet nicht.'
 
       - name: Set-OwuiApiKey.ps1 (DPAPI unter dem Dienstkonto)
@@ -453,7 +456,7 @@ jobs:
           Get-ChildItem "$env:DATA_DIR\logs" -File -ErrorAction SilentlyContinue | ForEach-Object {
             "===== $($_.Name)"; Get-Content $_.FullName -Encoding UTF8 -Tail 100
           }
-          foreach ($f in 'mock.log', 'mock.err.log') {
+          foreach ($f in @('mock.log')) {
             "===== $f"; Get-Content (Join-Path $env:RUNNER_TEMP $f) -Tail 100 -ErrorAction SilentlyContinue
           }
           $filter = @{ LogName = 'Microsoft-Windows-TaskScheduler/Operational' }

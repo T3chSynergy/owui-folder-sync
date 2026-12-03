@@ -209,6 +209,27 @@ function Set-OwuiAcl {
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
+function ConvertTo-OwuiSidValue {
+    <#
+    .SYNOPSIS
+        Eintrag aus secedit (z. B. "*S-1-5-32-544" oder "FIRMA\konto$") als SID-Text.
+    .DESCRIPTION
+        secedit /export schreibt Konten, die sich auflösen lassen, mit Namen statt
+        mit SID. Für den Vergleich wird deshalb jeder Eintrag in eine SID übersetzt.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string] $Entry)
+    if ($Entry.StartsWith('*')) { return $Entry.Substring(1) }
+    try {
+        return (New-Object System.Security.Principal.NTAccount $Entry).Translate(
+            [System.Security.Principal.SecurityIdentifier]).Value
+    }
+    catch {
+        return $Entry
+    }
+}
+
 function Grant-OwuiBatchLogonRight {
     <#
     .SYNOPSIS
@@ -237,7 +258,7 @@ function Grant-OwuiBatchLogonRight {
                 $current = @($Matches[1].Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
             }
         }
-        if ($current -contains $entry) {
+        if (@($current | ForEach-Object { ConvertTo-OwuiSidValue -Entry $_ }) -contains $Sid.Value) {
             return $false
         }
         $new = @($current + $entry) -join ','
@@ -276,7 +297,7 @@ function Test-OwuiBatchLogonRight {
         foreach ($line in (Get-Content -LiteralPath $tmp -Encoding Unicode)) {
             if ($line -match '^\s*SeBatchLogonRight\s*=\s*(.*)$') {
                 $entries = $Matches[1].Split(',') | ForEach-Object { $_.Trim() }
-                return ($entries -contains "*$($Sid.Value)")
+                return (@($entries | ForEach-Object { ConvertTo-OwuiSidValue -Entry $_ }) -contains $Sid.Value)
             }
         }
         return $false
