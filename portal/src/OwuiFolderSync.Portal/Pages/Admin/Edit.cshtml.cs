@@ -1,0 +1,215 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using OwuiFolderSync.Portal.Data;
+using OwuiFolderSync.Portal.Services;
+
+namespace OwuiFolderSync.Portal.Pages.Admin;
+
+/// <summary>Bereich anlegen oder ändern (nur Admins, siehe Program.cs).</summary>
+public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncCli cli) : PageModel
+{
+    public sealed class Input
+    {
+        public string Name { get; set; } = "";
+        public string Path { get; set; } = "";
+        public string Mode { get; set; } = AreaModes.Folder;
+        public string? Description { get; set; }
+        public string? ReadGroups { get; set; }
+        public string? EditGroups { get; set; }
+        public bool UseDefaultInclude { get; set; } = true;
+        public string? Include { get; set; }
+        public bool UseDefaultIgnore { get; set; } = true;
+        public string? Ignore { get; set; }
+        public string? Exclude { get; set; }
+        public string? Adopt { get; set; }
+        public string? MaxFileSize { get; set; }
+        public string? MaxDeleteRatio { get; set; }
+        public int? DeleteGuardMinFiles { get; set; }
+        public string? HookBefore { get; set; }
+        public string? HookAfter { get; set; }
+        public int? HookTimeout { get; set; }
+        public bool Enabled { get; set; } = true;
+    }
+
+    [BindProperty]
+    public Input Form { get; set; } = new();
+
+    public long? Id { get; private set; }
+    public AreaValidator.Errors Errors { get; private set; } = new();
+    public string? CheckOutput { get; private set; }
+    public bool CheckAvailable => cli.Available;
+    public List<string> DisabledSubfolders { get; private set; } = [];
+
+    public IActionResult OnGet(long? id)
+    {
+        Id = id;
+        if (id is null)
+        {
+            return Page();
+        }
+        var a = store.GetArea(id.Value);
+        if (a is null)
+        {
+            return NotFound();
+        }
+        DisabledSubfolders = a.DisabledSubfolders;
+        Form = new Input
+        {
+            Name = a.Name,
+            Path = a.Path,
+            Mode = a.Mode,
+            Description = a.Description,
+            ReadGroups = Patterns.FormatList(a.ReadGroups),
+            EditGroups = Patterns.FormatList(a.EditGroups),
+            UseDefaultInclude = a.Include is null,
+            Include = Patterns.FormatList(a.Include),
+            UseDefaultIgnore = a.Ignore is null,
+            Ignore = Patterns.FormatList(a.Ignore),
+            Exclude = Patterns.FormatList(a.Exclude),
+            Adopt = a.IsSubfolders
+                ? string.Join("\n", a.AdoptMap.Select(kv => $"{kv.Key}={kv.Value}"))
+                : a.AdoptId,
+            MaxFileSize = Patterns.FormatSize(a.MaxFileSize),
+            MaxDeleteRatio = a.MaxDeleteRatio?.ToString(CultureInfo.InvariantCulture),
+            DeleteGuardMinFiles = a.DeleteGuardMinFiles,
+            HookBefore = a.HookBefore,
+            HookAfter = a.HookAfter,
+            HookTimeout = a.HookTimeout,
+            Enabled = a.Enabled,
+        };
+        return Page();
+    }
+
+    public IActionResult OnPost(long? id)
+    {
+        Id = id;
+        Area? existing = null;
+        if (id is not null)
+        {
+            existing = store.GetArea(id.Value);
+            if (existing is null)
+            {
+                return NotFound();
+            }
+            DisabledSubfolders = existing.DisabledSubfolders;
+        }
+        var area = ToArea(existing);
+        if (Errors.Count == 0)
+        {
+            foreach (var (field, list) in validator.ValidateArea(area, store.ListAreas()))
+            {
+                foreach (var msg in list)
+                {
+                    Errors.Add(field, msg);
+                }
+            }
+        }
+        if (Errors.Count > 0)
+        {
+            return Page();
+        }
+        var user = AccessService.UserName(User);
+        if (existing is null)
+        {
+            id = store.CreateArea(area, user);
+            TempData["Message"] = $"Bereich „{area.Name}“ angelegt. Er wird ab der nächsten Replikation berücksichtigt.";
+        }
+        else
+        {
+            store.UpdateArea(area, user);
+            TempData["Message"] = $"Bereich „{area.Name}“ gespeichert.";
+        }
+        return RedirectToPage("/Areas/Detail", new { id });
+    }
+
+    public IActionResult OnPostDelete(long id)
+    {
+        var a = store.GetArea(id);
+        if (a is null)
+        {
+            return NotFound();
+        }
+        store.DeleteArea(id, AccessService.UserName(User));
+        TempData["Message"] = $"Bereich „{a.Name}“ gelöscht. Seine Wissenssammlungen bleiben in Open WebUI erhalten und werden beim nächsten Lauf als „verwaist“ markiert.";
+        return RedirectToPage("/Index");
+    }
+
+    public async Task<IActionResult> OnPostCheckAsync(long? id, CancellationToken ct)
+    {
+        Id = id;
+        if (id is not null)
+        {
+            DisabledSubfolders = store.GetArea(id.Value)?.DisabledSubfolders ?? [];
+        }
+        var res = await cli.ValidateAsync(ct);
+        CheckOutput = res.Output;
+        return Page();
+    }
+
+    private Area ToArea(Area? existing)
+    {
+        var f = Form;
+        var a = new Area
+        {
+            Id = existing?.Id ?? 0,
+            Name = f.Name.Trim(),
+            Path = f.Path.Trim(),
+            Mode = f.Mode,
+            Description = f.Description,
+            ReadGroups = Patterns.ParseList(f.ReadGroups),
+            EditGroups = Patterns.ParseList(f.EditGroups),
+            Include = f.UseDefaultInclude ? null : Patterns.ParseList(f.Include),
+            Ignore = f.UseDefaultIgnore ? null : Patterns.ParseList(f.Ignore),
+            Exclude = Patterns.ParseList(f.Exclude),
+            DisabledSubfolders = existing?.DisabledSubfolders ?? [],
+            DeleteGuardMinFiles = f.DeleteGuardMinFiles,
+            HookBefore = f.HookBefore,
+            HookAfter = f.HookAfter,
+            HookTimeout = f.HookTimeout,
+            Enabled = f.Enabled,
+        };
+        if (!string.IsNullOrWhiteSpace(f.MaxFileSize))
+        {
+            a.MaxFileSize = Patterns.ParseSize(f.MaxFileSize);
+            if (a.MaxFileSize is null)
+            {
+                Errors.Add(nameof(Input.MaxFileSize), "Ungültige Größe, z. B. 200mb, 1gb oder 512kb.");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(f.MaxDeleteRatio))
+        {
+            var text = f.MaxDeleteRatio.Trim().TrimEnd('%').Replace(',', '.');
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var ratio))
+            {
+                a.MaxDeleteRatio = f.MaxDeleteRatio.Contains('%') || ratio > 1 ? ratio / 100 : ratio;
+            }
+            else
+            {
+                Errors.Add(nameof(Input.MaxDeleteRatio), "Zahl zwischen 0 und 1 oder Prozent (z. B. 30 %).");
+            }
+        }
+        if (a.IsSubfolders)
+        {
+            foreach (var line in Patterns.ParseList(f.Adopt))
+            {
+                var parts = line.Split('=', 2, StringSplitOptions.TrimEntries);
+                if (parts.Length != 2 || parts[0].Length == 0 || parts[1].Length == 0)
+                {
+                    Errors.Add("Adopt", $"„{line}“: erwartet „Unterordner=ID“.");
+                }
+                else if (!a.AdoptMap.TryAdd(parts[0], parts[1]))
+                {
+                    Errors.Add("Adopt", $"Unterordner „{parts[0]}“ ist doppelt.");
+                }
+            }
+        }
+        else
+        {
+            a.AdoptId = string.IsNullOrWhiteSpace(f.Adopt) ? null : f.Adopt.Trim();
+        }
+        return a;
+    }
+
+    public IEnumerable<string> ErrorsFor(string field) => Errors.GetValueOrDefault(field) ?? [];
+}

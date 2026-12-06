@@ -1,0 +1,25 @@
+@page "/admin/protokoll"
+@model OwuiFolderSync.Portal.Pages.Admin.AuditModel
+@{
+    ViewData["Title"] = "Protokoll";
+}
+<h1>Protokoll aller Änderungen</h1>
+@if (Model.Entries.Count == 0) { <p>Noch keine Einträge.</p> }
+else
+{
+    <table>
+        <thead><tr><th>Zeit</th><th>Wer</th><th>Bereich</th><th>Was</th><th>Details</th></tr></thead>
+        <tbody>
+        @foreach (var e in Model.Entries)
+        {
+            <tr>
+                <td>@Fmt.Time(e.At)</td>
+                <td>@e.User</td>
+                <td>@if (e.AreaId is not null && e.AreaName is not null) { <a asp-page="/Areas/Detail" asp-route-id="@e.AreaId">@e.AreaName</a> } else { <span class="small">(gelöscht)</span> }</td>
+                <td>@AuditLabels.Label(e.Action)</td>
+                <td><partial name="_AuditDetails" model="e.Details" /></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}

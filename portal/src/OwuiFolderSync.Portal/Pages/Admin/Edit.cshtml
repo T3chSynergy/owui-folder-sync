@@ -1,0 +1,137 @@
+@page "/admin/bereich/{id:long?}"
+@model OwuiFolderSync.Portal.Pages.Admin.EditModel
+@{
+    ViewData["Title"] = Model.Id is null ? "Neuer Bereich" : $"Bereich {Model.Form.Name}";
+    var f = Model.Form;
+}
+<p class="crumbs"><a asp-page="/Index">Bereiche</a> / @if (Model.Id is not null) { <a asp-page="/Areas/Detail" asp-route-id="@Model.Id">@f.Name</a> <text>/</text> }</p>
+<h1>@(Model.Id is null ? "Neuer Bereich" : "Einstellungen des Bereichs")</h1>
+@if (Model.Errors.Count > 0) { <p class="flash error">Bitte die markierten Angaben prüfen.</p> }
+
+<form method="post">
+<section>
+    <h2>Ordner</h2>
+    <label asp-for="Form.Name">Name der Wissenssammlung</label>
+    <input asp-for="Form.Name" placeholder="Technik – {subfolder}" />
+    <p class="small">Im Modus „Unterordner“ steht <code>{subfolder}</code> für den Namen des Unterordners.</p>
+    @foreach (var e in Model.ErrorsFor("Name")) { <p class="field-error">@e</p> }
+
+    <label asp-for="Form.Path">Ordner (UNC-Pfad)</label>
+    <input asp-for="Form.Path" placeholder="\\fs01\Technik\Doku" />
+    @foreach (var e in Model.ErrorsFor("Path")) { <p class="field-error">@e</p> }
+
+    <fieldset>
+        <legend>Modus</legend>
+        <label class="check"><input type="radio" asp-for="Form.Mode" value="folder" /> Einzelordner: der Ordner wird eine Wissenssammlung</label>
+        <label class="check"><input type="radio" asp-for="Form.Mode" value="subfolders" /> Unterordner: jeder Unterordner der 1. Ebene wird eine eigene Wissenssammlung</label>
+    </fieldset>
+    @foreach (var e in Model.ErrorsFor("Mode")) { <p class="field-error">@e</p> }
+
+    <label asp-for="Form.Description">Beschreibung der Sammlung (hilft der KI bei der Auswahl)</label>
+    <textarea asp-for="Form.Description" rows="2"></textarea>
+
+    <label class="check"><input type="checkbox" asp-for="Form.Enabled" /> Bereich eingeschaltet</label>
+    <p class="small">Ausgeschaltet: Der Sync lässt den Bereich aus und markiert seine Sammlungen als „verwaist“ (sie werden nicht gelöscht).</p>
+</section>
+
+<section>
+    <h2>Gruppen</h2>
+    <div class="cols">
+        <div>
+            <label asp-for="Form.EditGroups">Bearbeiter: Windows-Gruppen, die den Bereich im Portal pflegen (eine je Zeile)</label>
+            <textarea asp-for="Form.EditGroups" rows="4" placeholder="FIRMA\OWUI-KB-Vertrieb-Pflege"></textarea>
+            @foreach (var e in Model.ErrorsFor("EditGroups")) { <p class="field-error">@e</p> }
+        </div>
+        <div>
+            <label asp-for="Form.ReadGroups">Lesegruppen in Open WebUI: Namen wie im ADFS-Gruppen-Claim (eine je Zeile)</label>
+            <textarea asp-for="Form.ReadGroups" rows="4" placeholder="OWUI-KB-Vertrieb"></textarea>
+            @foreach (var e in Model.ErrorsFor("ReadGroups")) { <p class="field-error">@e</p> }
+        </div>
+    </div>
+</section>
+
+<section>
+    <h2>Wissenssammlungen in Open WebUI</h2>
+    <label asp-for="Form.Adopt">Vorhandene Sammlung übernehmen (optional)</label>
+    <textarea asp-for="Form.Adopt" rows="3" placeholder="Einzelordner: ID der Sammlung · Unterordner: je Zeile Unterordner=ID"></textarea>
+    <p class="small">Die ID steht in der Adresse der Sammlung (…/workspace/knowledge/&lt;ID&gt;). Vor dem ersten Lauf die Vorschau ansehen: Was nur in der Sammlung liegt, wird entfernt.</p>
+    @foreach (var e in Model.ErrorsFor("Adopt")) { <p class="field-error">@e</p> }
+</section>
+
+<section>
+    <h2>Dateien</h2>
+    <div class="cols">
+        <div>
+            <label class="check"><input type="checkbox" asp-for="Form.UseDefaultInclude" /> Dateitypen: Vorgabe aus config.yaml</label>
+            <textarea asp-for="Form.Include" rows="5" placeholder="*.pdf"></textarea>
+            @foreach (var e in Model.ErrorsFor("Include")) { <p class="field-error">@e</p> }
+        </div>
+        <div>
+            <label class="check"><input type="checkbox" asp-for="Form.UseDefaultIgnore" /> Ausschlussliste: Vorgabe aus config.yaml</label>
+            <textarea asp-for="Form.Ignore" rows="5" placeholder="_Archiv"></textarea>
+            @foreach (var e in Model.ErrorsFor("Ignore")) { <p class="field-error">@e</p> }
+        </div>
+    </div>
+    <label asp-for="Form.Exclude">Nur Modus „Unterordner“: Unterordner, die nie eine Sammlung werden (Platzhalter * und ? erlaubt; Bearbeiter können sie nicht einschalten)</label>
+    <textarea asp-for="Form.Exclude" rows="3" placeholder="_Archiv"></textarea>
+    @foreach (var e in Model.ErrorsFor("Exclude")) { <p class="field-error">@e</p> }
+    @if (Model.DisabledSubfolders.Count > 0) { <p class="small">Von Bearbeitern ausgeschaltet: @string.Join(", ", Model.DisabledSubfolders)</p> }
+</section>
+
+<section>
+    <h2>Grenzen</h2>
+    <p class="small">Leer = Vorgabe aus config.yaml.</p>
+    <div class="cols three">
+        <div>
+            <label asp-for="Form.MaxFileSize">Größte Datei</label>
+            <input asp-for="Form.MaxFileSize" placeholder="200mb" />
+            @foreach (var e in Model.ErrorsFor("MaxFileSize")) { <p class="field-error">@e</p> }
+        </div>
+        <div>
+            <label asp-for="Form.MaxDeleteRatio">Löschschutz: höchstens so viel löschen</label>
+            <input asp-for="Form.MaxDeleteRatio" placeholder="30 %" />
+            @foreach (var e in Model.ErrorsFor("MaxDeleteRatio")) { <p class="field-error">@e</p> }
+        </div>
+        <div>
+            <label asp-for="Form.DeleteGuardMinFiles">… sofern mindestens so viele Dateien</label>
+            <input asp-for="Form.DeleteGuardMinFiles" type="number" min="0" placeholder="5" />
+            @foreach (var e in Model.ErrorsFor("DeleteGuardMinFiles")) { <p class="field-error">@e</p> }
+        </div>
+    </div>
+</section>
+
+<section>
+    <h2>Befehle vor und nach der Replikation</h2>
+    <p class="small">Laufen unter dem Dienstkonto des Syncs mit <code>cmd /c</code>. Scheitert der Befehl davor (Exit-Code ungleich 0), wird der Bereich übersprungen. Umgebungsvariablen: <code>OWUI_SYNC_PHASE</code>, <code>OWUI_SYNC_ENTRY</code>, <code>OWUI_SYNC_PATH</code>, danach zusätzlich <code>OWUI_SYNC_STATUS</code>.</p>
+    <label asp-for="Form.HookBefore">Befehl davor</label>
+    <input asp-for="Form.HookBefore" placeholder="powershell.exe -NoProfile -File C:\Skripte\Export.ps1" />
+    <label asp-for="Form.HookAfter">Befehl danach</label>
+    <input asp-for="Form.HookAfter" />
+    <label asp-for="Form.HookTimeout">Zeitlimit je Befehl in Sekunden (leer = 600)</label>
+    <input asp-for="Form.HookTimeout" type="number" min="1" />
+    @foreach (var e in Model.ErrorsFor("HookTimeout")) { <p class="field-error">@e</p> }
+</section>
+
+<button type="submit">Speichern</button>
+@if (Model.CheckAvailable)
+{
+    <button type="submit" class="secondary" asp-page-handler="Check" formnovalidate>Konfiguration prüfen (gespeicherter Stand)</button>
+}
+</form>
+
+@if (Model.CheckOutput is not null)
+{
+    <h2>Prüfung</h2>
+    <pre>@Model.CheckOutput</pre>
+}
+
+@if (Model.Id is not null)
+{
+    <section class="danger">
+        <h2>Bereich löschen</h2>
+        <p>Die Wissenssammlungen bleiben in Open WebUI erhalten und werden beim nächsten Lauf als „verwaist“ markiert. Verlauf und Aufträge des Bereichs werden gelöscht.</p>
+        <form method="post" asp-page-handler="Delete" asp-route-id="@Model.Id" onsubmit="return confirm('Bereich wirklich löschen?')">
+            <button type="submit" class="danger">Bereich löschen</button>
+        </form>
+    </section>
+}

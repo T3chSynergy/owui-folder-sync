@@ -341,6 +341,12 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
 - [ ] F3 In der Aufgabenplanung steht „Nächste Laufzeit“ zur geplanten Uhrzeit;
       am nächsten Morgen „Letztes Ergebnis“ 0 (oder 1) und Ereignis 1000/1001.
 
+## Self-Service-Portal (optional)
+
+Das Portal (Bereiche im Browser pflegen, Sofort-Replikation) wird nach diesen
+Schritten mit `Install-OwuiPortal.ps1` installiert. Voraussetzungen, SPN,
+Start mit normalem Dienstkonto und Umstieg auf gMSA: [portal.md](portal.md).
+
 ## Probe-Installation in CI
 
 Der Job „Windows (Probe-Installation)“ in

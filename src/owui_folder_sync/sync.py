@@ -23,6 +23,25 @@ from owui_folder_sync.config import SyncSettings
 OIKB_CONFIG_ENV = "OIKB_CONFIG_DIR"
 
 
+class _FilteringConnector(FilesystemConnector):  # type: ignore[misc]
+    """oikb-Connector, der ausgeschlossene Ordner gar nicht erst betritt.
+
+    Spart das Einlesen (Prüfsummen) und verhindert, dass eine nicht lesbare Datei
+    in einem ausgeschlossenen Ordner die ganze Sammlung sperrt. Nutzt die interne
+    Methode ``_walk`` von oikb, die sich für Unterordner selbst aufruft; beim
+    Anheben des oikb-Pins mit dem Integrationstest prüfen.
+    """
+
+    def __init__(self, root: str, settings: SyncSettings) -> None:
+        super().__init__(root)
+        self._settings = settings
+
+    def _walk(self, directory: Path, relative_prefix: str, entries: list[ManifestEntry]) -> None:
+        if relative_prefix and self._settings.is_dir_ignored(relative_prefix):
+            return
+        super()._walk(directory, relative_prefix, entries)
+
+
 class ScanError(Exception):
     """Der Quellordner konnte nicht vollständig eingelesen werden."""
 
@@ -42,18 +61,20 @@ class Scan:
     """Dateien, die übertragen werden sollen (nach Positivliste und Größenlimit)."""
     connector: BaseConnector
     found: int = 0
+    skipped_ignored: int = 0
     skipped_type: int = 0
     skipped_size: list[str] = field(default_factory=list)
 
 
 def scan(path: str, settings: SyncSettings) -> Scan:
-    """Quellordner mit oikb einlesen und nach ``include``/``max_file_size`` filtern.
+    """Quellordner mit oikb einlesen und nach Ausschlussliste (``ignore``, ausgeschaltete
+    Unterordner), ``include`` und ``max_file_size`` filtern.
 
     oikb bricht ab, wenn eine Datei nicht lesbar ist. Das ist für den Löschschutz
     gewollt: Eine übersprungene Datei sähe für oikb wie gelöscht aus.
     """
     try:
-        connector = FilesystemConnector(path)
+        connector = _FilteringConnector(path, settings)
         entries: list[ManifestEntry] = connector.build_manifest()
     except OSError as exc:
         where = getattr(exc, "filename", None) or path
@@ -62,7 +83,9 @@ def scan(path: str, settings: SyncSettings) -> Scan:
         ) from exc
     result = Scan(manifest=[], connector=connector, found=len(entries))
     for entry in entries:
-        if not settings.is_included(entry.display_path):
+        if settings.is_ignored(entry.display_path):
+            result.skipped_ignored += 1
+        elif not settings.is_included(entry.display_path):
             result.skipped_type += 1
         elif entry.size > settings.max_file_size:
             result.skipped_size.append(

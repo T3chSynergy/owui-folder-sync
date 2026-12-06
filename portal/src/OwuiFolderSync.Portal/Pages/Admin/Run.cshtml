@@ -1,0 +1,14 @@
+@page "/admin/verlauf/{id:long}"
+@model OwuiFolderSync.Portal.Pages.Admin.RunModel
+@{
+    var r = Model.Run!;
+    ViewData["Title"] = $"Lauf {r.Id}";
+}
+<p class="crumbs"><a asp-page="/Admin/Runs">Verlauf</a> /</p>
+<h1>Lauf vom @Fmt.Time(r.StartedAt)</h1>
+<dl class="facts">
+    <dt>Auslöser</dt><dd>@RunStatuses.Trigger(r.Trigger)@(r.Selection is null ? "" : $", nur {r.Selection}")</dd>
+    <dt>Ende</dt><dd>@Fmt.Time(r.FinishedAt)</dd>
+    <dt>Exit-Code</dt><dd>@(r.ExitCode?.ToString() ?? "läuft noch")</dd>
+</dl>
+<pre>@r.Summary</pre>

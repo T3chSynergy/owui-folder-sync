@@ -63,9 +63,16 @@ def _join(base: str, child: str) -> str:
     return base.rstrip("\\/") + sep + child
 
 
-def discover(config: Config) -> Discovery:
+def discover(config: Config, skip: dict[str, str] | None = None) -> Discovery:
+    """Quellordner ermitteln. ``skip`` nennt Einträge (Name klein → Grund), die wie
+    „nicht erreichbar“ behandelt werden, z. B. weil ihr Befehl vor der Replikation scheiterte.
+    """
     result = Discovery()
+    skip = skip or {}
     for src in config.sources:
+        if (reason := skip.get(src.name.lower())) is not None:
+            result.unreachable.append(Unreachable(src, reason))
+            continue
         settings = config.settings_for(src)
         root = Path(src.path)
         try:

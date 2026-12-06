@@ -88,6 +88,11 @@ Entscheidungen:
 - **Dateitypen** als Positivliste und ein **Größenlimit** (Vorgabe 1 GB), beides
   global und je Eintrag einstellbar.
 - **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA.
+- **Self-Service-Portal** (optional, ASP.NET Core im IIS mit Windows-Anmeldung):
+  Admins legen Bereiche an und ordnen Windows-Gruppen zu; die Fachbereiche
+  schalten Unterordner an und aus, pflegen Dateitypen und Ausschlussliste und
+  stoßen eine Sofort-Replikation an. Mit Verlauf, Änderungsprotokoll und
+  Befehlen vor/nach der Replikation. Siehe [docs/portal.md](docs/portal.md).
 
 ## Entwicklung
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 from dataclasses import dataclass, field
 from datetime import date
@@ -11,11 +12,12 @@ from typing import TextIO
 import httpx
 from oikb.client import OikbClient
 
-from owui_folder_sync import runtime
+from owui_folder_sync import portal, runtime
 from owui_folder_sync.alerts import Alert, Alerter, EventId, Severity
-from owui_folder_sync.config import Config
+from owui_folder_sync.config import Config, Mode, Source, merge_sources
 from owui_folder_sync.discovery import Discovery, Target, discover
 from owui_folder_sync.exitcodes import ExitCode
+from owui_folder_sync.hooks import run_hook
 from owui_folder_sync.owui import OpenWebUI, OpenWebUIError
 from owui_folder_sync.reconcile import (
     CollectionAction,
@@ -57,6 +59,7 @@ class CollectionReport:
     preview: Preview | None = None
     outcome: SyncOutcome | None = None
     files_found: int = 0
+    skipped_ignored: int = 0
     skipped_type: int = 0
     skipped_size: list[str] = field(default_factory=list)
 
@@ -67,6 +70,17 @@ class CollectionReport:
 
 
 @dataclass
+class EntryReport:
+    """Ergebnis je Eintrag bzw. Bereich (für Befehle danach und den Verlauf im Portal)."""
+
+    source: Source
+    status: str = "ok"
+    messages: list[str] = field(default_factory=list)
+    hook_before: str | None = None
+    hook_after: str | None = None
+
+
+@dataclass
 class Report:
     dry_run: bool
     exit_code: ExitCode = ExitCode.OK
@@ -74,13 +88,28 @@ class Report:
     discovery: Discovery | None = None
     plan: ReconcilePlan | None = None
     collections: list[CollectionReport] = field(default_factory=list)
+    entries: list[EntryReport] = field(default_factory=list)
+    area_errors: list[str] = field(default_factory=list)
+    area_ids: dict[str, int] = field(default_factory=dict)
+    """Name des Eintrags (klein) → ID des Bereichs im Portal."""
+    run_id: int | None = None
+    """ID im Verlauf des Portals (nur bei echten Läufen mit Portal)."""
 
 
 @dataclass(frozen=True)
 class Options:
     dry_run: bool
     source: str | None = None
+    """Nur die Sammlung mit diesem Namen."""
+    entry: str | None = None
+    """Nur der Eintrag bzw. Bereich mit diesem Namen (alle seine Sammlungen)."""
     allow_mass_delete: bool = False
+    trigger: str = "cli"
+    """Auslöser für den Verlauf: ``scheduled``, ``manual`` (Portal) oder ``cli``."""
+
+    @property
+    def partial(self) -> bool:
+        return self.source is not None or self.entry is not None
 
 
 class Runner:
@@ -106,27 +135,209 @@ class Runner:
 
     # ------------------------------------------------------------------ #
 
-    def run(self, options: Options) -> Report:
+    def run(self, options: Options, *, hold_lock: bool = True) -> Report:
+        """Lauf ausführen. ``hold_lock=False``, wenn der Aufrufer die Sperre schon hält."""
         report = Report(dry_run=options.dry_run)
+        run_id = self._start_history(options)
         try:
-            if options.dry_run:
+            if options.dry_run or not hold_lock:
                 self._run(options, report)
             else:
                 with runtime.RunLock(self.state_dir / LOCK_FILE):
                     self._run(options, report)
-        except (runtime.LockError, runtime.ApiKeyError, OpenWebUIError, _AbortError) as exc:
+        except (
+            runtime.LockError,
+            runtime.ApiKeyError,
+            OpenWebUIError,
+            portal.PortalError,
+            _AbortError,
+        ) as exc:
             report.aborted = str(exc)
         except Exception as exc:
             log.exception("Unerwarteter Fehler")
             report.aborted = f"Unerwarteter Fehler: {exc}"
         report.exit_code = self._exit_code(report)
         self._final_alert(report)
+        if run_id is not None:
+            report.run_id = run_id
+            self._finish_history(report)
         return report
 
+    # -- Bereiche aus dem Portal ----------------------------------------- #
+
+    def _effective_config(self, report: Report) -> Config:
+        """``config.yaml`` plus eingeschaltete Bereiche aus dem Portal."""
+        if self.config.portal is None:
+            return self.config
+        with portal.connect(self.config.portal.database) as conn:
+            areas = portal.load_areas(conn)
+        config, errors = merge_sources(self.config, areas.sources)
+        report.area_ids = {
+            k: v for k, v in areas.ids.items() if any(s.name.lower() == k for s in config.sources)
+        }
+        report.area_errors = areas.errors + errors
+        for err in report.area_errors:
+            self._alert(Severity.ERROR, EventId.AREA_INVALID, f"Bereich übersprungen: {err}")
+        return config
+
+    def _start_history(self, options: Options) -> int | None:
+        if options.dry_run or self.config.portal is None:
+            return None
+        selection = options.entry or options.source
+        try:
+            with portal.connect(self.config.portal.database) as conn:
+                return portal.start_run(conn, options.trigger, selection)
+        except portal.PortalError as exc:
+            self._alert(
+                Severity.WARNING, EventId.PORTAL_PROBLEM, f"Verlauf nicht gespeichert: {exc}"
+            )
+            return None
+
+    def _finish_history(self, report: Report) -> None:
+        assert self.config.portal is not None and report.run_id is not None  # noqa: S101
+        out = io.StringIO()
+        print_report(report, out)
+        areas: list[portal.AreaResult] = []
+        for e in report.entries:
+            area_id = report.area_ids.get(e.source.name.lower())
+            if area_id is None:
+                continue
+            counts = [
+                c.outcome for c in report.collections if c.target.source is e.source and c.outcome
+            ]
+            areas.append(
+                portal.AreaResult(
+                    area_id,
+                    e.status,
+                    "; ".join(e.messages) or None,
+                    sum(o.added for o in counts),
+                    sum(o.modified for o in counts),
+                    sum(o.deleted for o in counts),
+                )
+            )
+        collections: list[portal.CollectionResult] = []
+        for c in report.collections:
+            area_id = report.area_ids.get(c.target.source.name.lower())
+            if area_id is None:
+                continue
+            o = c.outcome
+            subfolder = (
+                c.target.path.replace("/", "\\").rstrip("\\").rsplit("\\", 1)[-1]
+                if c.target.source.mode is Mode.SUBFOLDERS
+                else None
+            )
+            collections.append(
+                portal.CollectionResult(
+                    area_id=area_id,
+                    path_key=c.target.key,
+                    subfolder=subfolder,
+                    name=c.target.name,
+                    kb_id=c.action.kb_id,
+                    status=c.status.value,
+                    message=c.message,
+                    added=o.added if o else 0,
+                    modified=o.modified if o else 0,
+                    deleted=o.deleted if o else 0,
+                    unchanged=o.unchanged if o else 0,
+                )
+            )
+        try:
+            with portal.connect(self.config.portal.database) as conn:
+                portal.finish_run(
+                    conn,
+                    report.run_id,
+                    exit_code=int(report.exit_code),
+                    aborted=report.aborted,
+                    summary=out.getvalue(),
+                    areas=areas,
+                    collections=collections,
+                )
+                if report.plan:
+                    portal.mark_orphaned(
+                        conn,
+                        [o.kb.id for o in report.plan.orphans],
+                        self.today,
+                    )
+        except portal.PortalError as exc:
+            self._alert(
+                Severity.WARNING, EventId.PORTAL_PROBLEM, f"Verlauf nicht gespeichert: {exc}"
+            )
+
+    # -- Auswahl und Befehle vor/nach ------------------------------------ #
+
+    def _selected_entries(self, config: Config, options: Options) -> list[Source]:
+        if options.entry is not None:
+            src = config.find_source(options.entry)
+            if src is None:
+                raise _AbortError(f"Kein Eintrag/Bereich namens {options.entry!r} gefunden")
+            return [src]
+        if options.source is not None:
+            found = [
+                t.source
+                for t in discover(config).targets
+                if t.name.lower() == options.source.lower()
+            ]
+            return found[:1]
+        return list(config.sources)
+
+    def _hooks_before(self, entries: list[EntryReport], options: Options) -> dict[str, str]:
+        failed: dict[str, str] = {}
+        for e in entries:
+            if options.dry_run:
+                if e.source.hooks and e.source.hooks.before:
+                    log.info(
+                        "Befehl vor der Replikation würde ausgeführt: %s",
+                        e.source.hooks.before,
+                        extra={"collection": e.source.name},
+                    )
+                continue
+            result = run_hook(e.source, "before")
+            if result is None:
+                continue
+            e.hook_before = result.message
+            if not result.ok:
+                failed[e.source.name.lower()] = result.message
+                self._alert(Severity.ERROR, EventId.HOOK_FAILED, result.message, e.source.name)
+        return failed
+
+    def _hooks_after(self, entries: list[EntryReport], options: Options) -> None:
+        if options.dry_run:
+            return
+        for e in entries:
+            result = run_hook(e.source, "after", e.status)
+            if result is None:
+                continue
+            e.hook_after = result.message
+            if not result.ok:
+                e.messages.append(result.message)
+                if e.status == "ok":
+                    e.status = "warnings"
+                self._alert(Severity.WARNING, EventId.HOOK_FAILED, result.message, e.source.name)
+
+    @staticmethod
+    def _entry_status(e: EntryReport, report: Report) -> None:
+        reps = [c for c in report.collections if c.target.source is e.source]
+        unreachable = [
+            u
+            for u in (report.discovery.unreachable if report.discovery else [])
+            if u.source is e.source
+        ]
+        e.messages += [u.reason for u in unreachable]
+        e.messages += [f"{c.target.name}: {c.message}" for c in reps if c.message]
+        if unreachable or any(c.status is Status.FAILED for c in reps):
+            e.status = "failed"
+        elif any(c.status is Status.BLOCKED for c in reps):
+            e.status = "blocked"
+        elif any(c.has_warnings for c in reps):
+            e.status = "warnings"
+
+    # -- Ablauf ---------------------------------------------------------- #
+
     def _run(self, options: Options, report: Report) -> None:
-        api_key = self.api_key or runtime.load_api_key(self.config)
-        url = str(self.config.openwebui.url)
-        timeout = self.config.openwebui.timeout
+        config = self._effective_config(report)
+        api_key = self.api_key or runtime.load_api_key(config)
+        url = str(config.openwebui.url)
+        timeout = config.openwebui.timeout
         state_file = self.state_dir / STATE_FILE
         state = State.load(state_file)
 
@@ -136,7 +347,10 @@ class Runner:
         ):
             owui.check_admin()
 
-            discovery = discover(self.config)
+            report.entries = [EntryReport(s) for s in self._selected_entries(config, options)]
+            failed_hooks = self._hooks_before(report.entries, options)
+
+            discovery = discover(config, skip=failed_hooks)
             report.discovery = discovery
             targets = discovery.targets
             if options.source is not None:
@@ -147,9 +361,13 @@ class Runner:
                         for u in discovery.unreachable
                     )
                     raise _AbortError(f"Keine Sammlung namens {options.source!r} gefunden{hint}")
+            elif options.entry is not None:
+                selected = report.entries[0].source
+                targets = [t for t in targets if t.source is selected]
 
+            selected_sources = {id(e.source) for e in report.entries}
             for u in discovery.unreachable:
-                if options.source is None or u.source is targets[0].source:
+                if id(u.source) in selected_sources and u.source.name.lower() not in failed_hooks:
                     self._alert(
                         Severity.ERROR,
                         EventId.SOURCE_UNREACHABLE,
@@ -157,15 +375,22 @@ class Runner:
                         u.source.name,
                     )
 
+            handle_orphans = not options.partial
+            if handle_orphans and report.area_errors:
+                handle_orphans = False
+                log.warning(
+                    "Fehlerhafte Bereiche im Portal: In diesem Lauf wird keine Sammlung als "
+                    "verwaist markiert"
+                )
             plan = build_plan(
-                self.config,
+                config,
                 state,
                 targets=targets,
                 all_targets=discovery.targets,
                 unreachable=discovery.unreachable,
                 groups=owui.list_groups(),
                 knowledge=owui.list_knowledge(),
-                handle_orphans=options.source is None,
+                handle_orphans=handle_orphans,
             )
             report.plan = plan
             if not options.dry_run:
@@ -178,6 +403,10 @@ class Runner:
                 report.collections.append(self._sync_one(action, oikb, options))
             if not options.dry_run:
                 state.save(state_file)
+
+            for e in report.entries:
+                self._entry_status(e, report)
+            self._hooks_after(report.entries, options)
 
     def _log_plan_notes(self, plan: ReconcilePlan, discovery: Discovery, options: Options) -> None:
         for name in plan.groups.to_create:
@@ -221,8 +450,9 @@ class Runner:
             rep.status, rep.message = Status.FAILED, str(exc)
             self._alert(Severity.ERROR, EventId.COLLECTION_FAILED, str(exc), name)
             return rep
-        rep.files_found, rep.skipped_type, rep.skipped_size = (
+        rep.files_found, rep.skipped_ignored, rep.skipped_type, rep.skipped_size = (
             s.found,
+            s.skipped_ignored,
             s.skipped_type,
             s.skipped_size,
         )
@@ -286,14 +516,17 @@ class Runner:
     def _exit_code(report: Report) -> ExitCode:
         if report.aborted:
             return ExitCode.ABORTED
-        if any(c.status is not Status.OK for c in report.collections) or (
-            report.discovery and report.discovery.unreachable
+        if (
+            any(c.status is not Status.OK for c in report.collections)
+            or (report.discovery and report.discovery.unreachable)
+            or report.area_errors
         ):
             return ExitCode.PARTIAL_FAILURE
         if (
             any(c.has_warnings for c in report.collections)
             or (report.plan and (report.plan.orphans or report.plan.duplicate_names))
             or (report.discovery and report.discovery.unknown_adopt)
+            or any(e.status == "warnings" for e in report.entries)
         ):
             return ExitCode.WARNINGS
         return ExitCode.OK
@@ -439,6 +672,8 @@ def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:
         names = c.preview.removed_names
         more = f" … (+{len(names) - 10})" if len(names) > 10 else ""
         print(f"    Entfernt: {', '.join(names[:10])}{more}", file=out)
+    if c.skipped_ignored:
+        print(f"    {c.skipped_ignored} Datei(en) über die Ausschlussliste ausgelassen", file=out)
     if c.skipped_type:
         print(f"    {c.skipped_type} Datei(en) nicht in der Positivliste (include)", file=out)
     if c.skipped_size:

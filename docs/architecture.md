@@ -94,7 +94,14 @@ Geprüft mit Open WebUI 0.13.5.
 | `logs` | JSON-Logdatei mit täglicher Rotation, Konsolenausgabe |
 | `runtime` | Ablageorte, API-Key (DPAPI), Sperre gegen parallele Läufe |
 | `runner` | Ablauf von `plan` und `run`, Zusammenfassung, Exit-Code |
-| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `store-api-key` |
+| `portal` | Portal-Datenbank `portal.db`: Bereiche lesen, Aufträge abholen, Verlauf schreiben |
+| `jobqueue` | `run --queued`: Sofort-Replikationen aus dem Portal nacheinander abarbeiten |
+| `hooks` | Befehle vor und nach der Replikation eines Eintrags |
+| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `store-api-key` / `portal init-db` |
+
+Dazu kommt das **Self-Service-Portal** (ASP.NET Core im IIS, `portal/`), über das
+Admins Bereiche anlegen und Fachbereiche ihre Unterordner, Dateitypen und
+Ausschlüsse pflegen. Es ist in [portal.md](portal.md) beschrieben.
 
 ### Sprache und Laufzeit
 
@@ -427,6 +434,9 @@ ist für Windows-Admins vertraut.
 | 2004 | Problem mit einer Lesegruppe |
 | 2005 | Sammlung verwaist |
 | 2006 | Dateien über dem Größenlimit übersprungen |
+| 2007 | Bereich aus dem Portal ungültig, übersprungen (verwaiste Sammlungen werden in diesem Lauf nicht markiert) |
+| 2008 | Befehl vor oder nach der Replikation fehlgeschlagen |
+| 2009 | Problem mit der Portal-Datenbank |
 
 - **Alarmkanal:** Alarme laufen über eine kleine Schnittstelle (`alerts.Alerter`
   mit einer Methode `send`). Heute gehen sie ins Log und ins

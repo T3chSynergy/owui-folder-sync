@@ -106,6 +106,40 @@ jobs:
         if: failure()
         run: docker logs owui 2>&1 | tail -200
 
+  dotnet:
+    name: Portal (.NET, Tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: .NET einrichten
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Bauen (Warnungen sind Fehler)
+        run: dotnet build portal/OwuiFolderSync.Portal.slnx -c Release
+
+      - name: Tests
+        run: dotnet test portal/OwuiFolderSync.Portal.slnx -c Release --no-build
+
+      - name: Formatierung (dotnet format)
+        run: dotnet format portal/OwuiFolderSync.Portal.slnx --verify-no-changes --no-restore
+
+      - name: Veröffentlichen
+        run: dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o "$RUNNER_TEMP/owui-portal"
+
+      - name: Artefakt "owui-portal" (für Install-OwuiPortal.ps1 -PortalPath)
+        uses: actions/upload-artifact@v5
+        with:
+          name: owui-portal
+          path: ${{ runner.temp }}/owui-portal
+          retention-days: 14
+
   windows:
     name: Windows (PowerShell-Skripte)
     runs-on: windows-latest
@@ -245,6 +279,8 @@ jobs:
             'Technik\Netz\Doku.md' = "# Netz`n"
             'Technik\Server\Doku.md' = "# Server`n"
             'Technik\_Archiv\alt.md' = "# alt`n"
+            'Projekte\Plan.md' = "# Plan`n"
+            'Projekte\Entwurf\Notiz.md' = "# Entwurf`n"
           }
           foreach ($rel in $files.Keys) {
             $path = Join-Path $env:SHARE_ROOT $rel
@@ -445,6 +481,137 @@ jobs:
           }
           $runs = @($events | Where-Object { $_.Id -eq 1000 -and $_.Message -match '^Lauf beendet' })
           if ($runs.Count -ne 2) { throw "$($runs.Count) statt 2 Ereignisse fuer die beiden Laeufe" }
+
+      - name: .NET einrichten (Portal)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: IIS und .NET Hosting Bundle installieren
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          # IIS zuerst, sonst trägt das Hosting Bundle das ASP.NET Core Module nicht ein
+          Install-WindowsFeature Web-Server, Web-Windows-Auth, Web-Scripting-Tools, Web-Mgmt-Console | Format-Table
+          $meta = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+          $file = $meta.releases[0].'aspnetcore-runtime'.files | Where-Object name -eq 'dotnet-hosting-win.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-win.exe'
+          Invoke-WebRequest $file.url -OutFile $exe -UseBasicParsing
+          $hash = (Get-FileHash $exe -Algorithm SHA512).Hash
+          if ($hash -ne $file.hash) { throw "Prüfsumme des Hosting Bundles stimmt nicht ($hash)." }
+          $p = Start-Process $exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "Hosting Bundle: Exit-Code $($p.ExitCode)" }
+          & net.exe stop was /y | Out-Null
+          & net.exe start w3svc | Out-Null
+          Write-Host "Hosting Bundle $($meta.releases[0].'aspnetcore-runtime'.version) installiert."
+
+      - name: Install-OwuiPortal.ps1 (IIS, HTTP, lokales Dienstkonto)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publish = Join-Path $env:RUNNER_TEMP 'owui-portal'
+          & dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o $publish
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish: Exit-Code $LASTEXITCODE" }
+
+          # Admin-Gruppe des Portals: Administratoren. Eine neue lokale Gruppe taugt hier nicht:
+          # NTLM-Anmeldungen am eigenen Rechner verwenden das vorhandene Token des Runners,
+          # in dem eine erst jetzt vergebene Mitgliedschaft fehlt.
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'PORTAL_URL=http://localhost:8099'
+
+          $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
+          $cred = New-Object Management.Automation.PSCredential ".\$env:SVC_USER", $pw
+          & ./deploy/windows/Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath $publish `
+            -HostName localhost -Port 8099 -AllowHttp -AdminGroups 'BUILTIN\Administrators' `
+            -DefaultDomain $env:COMPUTERNAME -AllowedFileTypes '*.md', '*.txt', '*.pdf'
+
+          # Sofort-Aufgabe: Dienstkonto darf sie starten (Freigabe in der Aufgaben-DACL)
+          $account = New-Object Security.Principal.NTAccount $env:SVC_USER
+          $sid = $account.Translate([Security.Principal.SecurityIdentifier]).Value
+          $svc = New-Object -ComObject Schedule.Service
+          $svc.Connect()
+          $sddl = $svc.GetFolder('\owui-folder-sync').GetTask('Sofort').GetSecurityDescriptor(4)
+          Write-Host $sddl
+          if ($sddl -notmatch [regex]::Escape(";$sid)")) { throw 'Dienstkonto fehlt in der DACL der Aufgabe Sofort.' }
+          Import-Module WebAdministration
+          $pool = Get-ItemProperty 'IIS:\AppPools\owui-folder-sync-portal' -Name processModel
+          if ($pool.userName -notmatch "$env:SVC_USER$") { throw "App-Pool laeuft als $($pool.userName)" }
+
+      - name: Portal - Anmeldung, Bereich anlegen, Sofort-Replikation, Verlauf
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = $env:PORTAL_URL
+          $python = 'C:\Program Files\owui-folder-sync\venv\Scripts\python.exe'
+          $db = "$env:DATA_DIR\portal.db"
+          function Get-Page([string] $Path) {
+            Invoke-WebRequest "$base$Path" -UseDefaultCredentials -UseBasicParsing -WebSession $script:web
+          }
+          function Send-Form([string] $Path, [string] $Action, [hashtable] $Fields) {
+            $page = Get-Page $Path
+            $m = [regex]::Match($page.Content, 'name="__RequestVerificationToken" type="hidden" value="([^"]+)"')
+            if (-not $m.Success) { throw "Kein Antiforgery-Token auf $Path" }
+            $Fields['__RequestVerificationToken'] = $m.Groups[1].Value
+            Invoke-WebRequest "$base$Action" -Method Post -Body $Fields -UseDefaultCredentials -UseBasicParsing `
+              -WebSession $script:web
+          }
+          function Invoke-Sql([string] $Sql) {
+            # Eine Zeile je Datensatz, Spalten mit | getrennt
+            $code = 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); ' +
+              '[print(chr(124).join(str() if v is None else str(v) for v in r)) for r in c.execute(sys.argv[2])]'
+            @(& $python -c $code $db $Sql)
+          }
+          $script:web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+
+          # Anmeldung per Windows-Authentifizierung, Admin-Menue sichtbar
+          $start = Get-Page '/'
+          if ($start.Content -notmatch 'href="/admin/verlauf"') {
+            Write-Host $start.Content
+            throw 'Admin-Menue fehlt (Gruppe nicht erkannt?)'
+          }
+
+          # Bereich anlegen; der Ordner wird als Dienstkonto (App-Pool) geprueft
+          $dash = [char]0x2013
+          $hook = "echo %OWUI_SYNC_PHASE% %OWUI_SYNC_STATUS%> `"$env:DATA_DIR\hook-after.txt`""
+          $fields = @{
+            'Form.Name' = "Projekte $dash CI"; 'Form.Path' = "\\localhost\$env:SHARE_NAME\Projekte"
+            'Form.Mode' = 'folder'; 'Form.ReadGroups' = 'CI-Projekte'; 'Form.EditGroups' = ''
+            'Form.UseDefaultInclude' = 'true'; 'Form.UseDefaultIgnore' = 'false'; 'Form.Ignore' = 'Entwurf'
+            'Form.Enabled' = 'true'; 'Form.HookAfter' = $hook
+          }
+          $res = Send-Form '/admin/bereich' '/admin/bereich' $fields
+          $id = Invoke-Sql 'SELECT id FROM areas' | Select-Object -First 1
+          if (-not $id) { Write-Host $res.Content; throw 'Bereich wurde nicht angelegt.' }
+          Write-Host "Bereich $id angelegt."
+
+          # Unterordner und Vorschau sieht das Portal unter dem Dienstkonto
+          $detail = Get-Page "/bereich/$id"
+          if ($detail.Content -notmatch 'Projekte') { throw 'Bereichsseite unvollstaendig.' }
+
+          # Sofort-Replikation: Portal stellt den Auftrag ein und startet die Aufgabe als Dienstkonto
+          $res = Send-Form "/bereich/$id" "/bereich/${id}?handler=Run" @{}
+          if ($res.Content -match 'sich aber nicht starten') { throw 'Aufgabe nicht gestartet.' }
+          $deadline = (Get-Date).AddMinutes(5)
+          do {
+            Start-Sleep -Seconds 3
+            $job = (Invoke-Sql 'SELECT status, run_id, message FROM jobs ORDER BY id DESC LIMIT 1' |
+              Select-Object -First 1).Split('|')
+            Write-Host "Auftrag: $($job -join ' | ')"
+          } while ($job[0] -in 'queued', 'running' -and (Get-Date) -lt $deadline)
+          if ($job[0] -ne 'done') { throw "Auftrag endet mit '$($job[0])'" }
+
+          # Ergebnis in Open WebUI, Ausschlussliste und Befehl danach
+          $state = Invoke-RestMethod "http://127.0.0.1:$env:MOCK_PORT/_mock/state"
+          $kb = @($state.knowledge | Where-Object name -eq "Projekte $dash CI")
+          if ($kb.Count -ne 1) { throw 'Sammlung des Bereichs fehlt.' }
+          $files = @($kb[0].files | ForEach-Object { $_.filename }) -join ','
+          if ($files -ne 'Plan.md') { throw "Dateien der Sammlung: $files" }
+          $after = (Get-Content "$env:DATA_DIR\hook-after.txt" -Raw).Trim()
+          if ($after -ne 'after ok') { throw "Befehl danach: '$after'" }
+
+          # Verlauf im Portal
+          $run = Get-Page "/admin/verlauf/$($job[1])"
+          if ($run.Content -notmatch 'Projekte') { throw 'Lauf fehlt im Verlauf.' }
+          $audit = Get-Page '/admin/protokoll'
+          if ($audit.Content -notmatch [regex]::Escape($env:USERNAME)) { throw 'Protokoll ohne Benutzer.' }
+          Write-Host 'Portal OK.'
 
       - name: Diagnose bei Fehlern
         if: failure()

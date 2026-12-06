@@ -1,0 +1,27 @@
+@page "/admin/verlauf"
+@model OwuiFolderSync.Portal.Pages.Admin.RunsModel
+@{
+    ViewData["Title"] = "Verlauf";
+}
+<h1>Verlauf aller Läufe</h1>
+@if (Model.Runs.Count == 0) { <p>Noch keine Läufe.</p> }
+else
+{
+    <table>
+        <thead><tr><th>Beginn</th><th>Ende</th><th>Auslöser</th><th>Auswahl</th><th>Exit-Code</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var r in Model.Runs)
+        {
+            <tr>
+                <td>@Fmt.Time(r.StartedAt)</td>
+                <td>@Fmt.Time(r.FinishedAt)</td>
+                <td>@RunStatuses.Trigger(r.Trigger)</td>
+                <td>@(r.Selection ?? "alle")</td>
+                <td><span class="status x-@r.ExitCode">@(r.ExitCode?.ToString() ?? "läuft")</span> @if (r.Aborted is not null) { <span class="small">@r.Aborted</span> }</td>
+                <td><a asp-page="/Admin/Run" asp-route-id="@r.Id">Zusammenfassung</a></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+    <p class="small">Exit-Code 0 = alles gut, 1 = Warnungen, 2 = mindestens ein Fehler oder Löschschutz, 3 = abgebrochen.</p>
+}
