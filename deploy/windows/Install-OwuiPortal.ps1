@@ -182,7 +182,6 @@ if (-not (Test-Path -LiteralPath $portalDir)) { New-Item -ItemType Directory -Pa
 # /MIR ohne die Einstellungen des Servers und ohne Logs
 & robocopy.exe $PortalPath $portalDir /MIR /NFL /NDL /NJH /NJS /NP /XF appsettings.Production.json /XD logs | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
-$global:LASTEXITCODE = 0
 Write-OwuiOk 'kopiert.'
 
 # 3. Einstellungen ------------------------------------------------------------
@@ -295,7 +294,8 @@ if ((Get-Website -Name $site).State -ne 'Started') { Start-Website -Name $site }
 # 7. SPN ----------------------------------------------------------------------
 Write-OwuiStep 'Kerberos (SPN)'
 $spn = "HTTP/$HostName"
-$query = & setspn.exe -Q $spn 2>&1 | Out-String
+# über cmd.exe: stderr von setspn soll unter ErrorActionPreference=Stop nicht abbrechen
+$query = & cmd.exe /c "setspn.exe -Q $spn 2>&1" | Out-String
 $sam = $svc.Account.Split('\')[-1]
 if ($query -match 'Existing SPN found' -and $query -match [regex]::Escape("CN=$($sam.TrimEnd('$'))")) {
     Write-OwuiOk "$spn ist registriert."
