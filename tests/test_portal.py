@@ -1,0 +1,483 @@
+"""Bereiche aus dem Portal, Ausschlussliste, Befehle vor/nach und Sofort-Replikation.
+
+Läuft wie ``test_mock_openwebui.py`` gegen die Open-WebUI-Attrappe.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import sys
+import threading
+from collections.abc import Iterator
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+
+from owui_folder_sync import cli, portal
+from owui_folder_sync.config import Mode, Source, SyncSettings, merge_sources, parse_config
+from owui_folder_sync.exitcodes import ExitCode
+from owui_folder_sync.runtime import API_KEY_ENV, RunLock
+from tests.windows.mock_openwebui import serve
+
+KEY = "sk-mock-test"
+
+
+@pytest.fixture
+def mock_url() -> Iterator[str]:
+    server = serve(0, KEY)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _files(url: str) -> dict[str, list[str]]:
+    state: dict[str, Any] = httpx.get(f"{url}/_mock/state").json()
+    return {
+        kb["name"]: sorted(f"{f['path']}/{f['filename']}".lstrip("/") for f in kb["files"])
+        for kb in state["knowledge"]
+    }
+
+
+def _run(config: Path, *args: str) -> tuple[int, str]:
+    out = io.StringIO()
+    with redirect_stdout(out):
+        code = cli.main(["--config", str(config), *args])
+    return code, out.getvalue()
+
+
+class Env:
+    def __init__(self, tmp_path: Path, url: str) -> None:
+        self.share = tmp_path / "share"
+        self.db = tmp_path / "state" / "portal.db"
+        self.config = tmp_path / "config.yaml"
+        self.state_dir = tmp_path / "state"
+        self.config.write_text(
+            yaml.safe_dump(
+                {
+                    "openwebui": {"url": url, "api_key_file": str(tmp_path / "key")},
+                    "defaults": {"include": ["*.md", "*.txt"]},
+                    "runtime": {
+                        "state_dir": str(self.state_dir),
+                        "log_dir": str(tmp_path / "logs"),
+                    },
+                    "portal": {"database": str(self.db)},
+                },
+                allow_unicode=True,
+            ),
+            encoding="utf-8",
+        )
+
+    def write(self, rel: str, text: str = "x") -> None:
+        file = self.share / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def conn(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def add_area(self, **values: Any) -> int:
+        data: dict[str, Any] = {
+            "created_at": portal.now(),
+            "updated_at": portal.now(),
+            "read_groups": ["CI-Gruppe"],
+            "edit_groups": ["DOMAIN\\CI-Bearbeiter"],
+            **values,
+        }
+        for k, v in list(data.items()):
+            if isinstance(v, (list, dict)):
+                data[k] = json.dumps(v)
+        cols = ", ".join(data)
+        marks = ", ".join("?" for _ in data)
+        with self.conn() as conn:
+            cur = conn.execute(f"INSERT INTO areas ({cols}) VALUES ({marks})", list(data.values()))  # noqa: S608
+            assert cur.lastrowid is not None
+            return cur.lastrowid
+
+    def update_area(self, area_id: int, **values: Any) -> None:
+        for k, v in list(values.items()):
+            if isinstance(v, (list, dict)):
+                values[k] = json.dumps(v)
+        sets = ", ".join(f"{k} = ?" for k in values)
+        with self.conn() as conn:
+            conn.execute(f"UPDATE areas SET {sets} WHERE id = ?", [*values.values(), area_id])  # noqa: S608
+
+    def queue(self, area_id: int, user: str = "DOMAIN\\mark") -> None:
+        with self.conn() as conn:
+            conn.execute(
+                "INSERT INTO jobs (area_id, requested_by, requested_at) VALUES (?, ?, ?)",
+                (area_id, user, portal.now()),
+            )
+
+
+@pytest.fixture
+def env(tmp_path: Path, mock_url: str, monkeypatch: pytest.MonkeyPatch) -> Env:
+    monkeypatch.setenv(API_KEY_ENV, KEY)
+    monkeypatch.setenv("OIKB_CONFIG_DIR", str(tmp_path / "oikb"))
+    e = Env(tmp_path, mock_url)
+    code, out = _run(e.config, "portal", "init-db")
+    assert code == ExitCode.OK, out
+    return e
+
+
+# --------------------------------------------------------------------------- #
+# Ende-zu-Ende gegen die Attrappe
+# --------------------------------------------------------------------------- #
+
+
+def test_areas_sync_history_and_collection_mapping(env: Env, mock_url: str) -> None:
+    env.write("Technik/Netz/Doku.md")
+    env.write("Technik/Netz/_Archiv/alt.md")
+    env.write("Technik/Netz/Entwurf.tmp.md")
+    env.write("Technik/Server/Doku.md")
+    env.write("Technik/Alt/Doku.md")
+    env.write("Handbuch/Preise.md")
+    env.write("Handbuch/Intern/Geheim.md")
+    tech = env.add_area(
+        name="Technik – {subfolder}",
+        path=str(env.share / "Technik"),
+        mode="subfolders",
+        ignore=["_Archiv", "*.tmp.md"],
+        disabled_subfolders=["Alt"],
+    )
+    hand = env.add_area(
+        name="Handbuch",
+        path=str(env.share / "Handbuch"),
+        mode="folder",
+        disabled_subfolders=["intern"],
+    )
+
+    code, out = _run(env.config, "validate")
+    assert code == ExitCode.OK
+    assert "davon 2 Bereich(e) aus dem Portal" in out
+    assert "Ausgeschaltet: Alt" in out
+
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    assert _files(mock_url) == {
+        "Technik – Netz": ["Doku.md"],
+        "Technik – Server": ["Doku.md"],
+        "Handbuch": ["Preise.md"],
+    }
+    assert "2 Datei(en) über die Ausschlussliste ausgelassen" not in out  # _Archiv nie eingelesen
+    assert "1 Datei(en) über die Ausschlussliste ausgelassen" in out
+
+    with env.conn() as conn:
+        run = conn.execute("SELECT * FROM runs").fetchone()
+        assert run["trigger"] == "scheduled"
+        assert run["exit_code"] == 0
+        assert "Zusammenfassung" in run["summary"]
+        status = {r["area_id"]: r["status"] for r in conn.execute("SELECT * FROM run_areas")}
+        assert status == {tech: "ok", hand: "ok"}
+        cols = {
+            r["name"]: (r["area_id"], r["subfolder"], r["kb_id"] is not None)
+            for r in conn.execute("SELECT * FROM collections")
+        }
+    assert cols == {
+        "Technik – Netz": (tech, "Netz", True),
+        "Technik – Server": (tech, "Server", True),
+        "Handbuch": (hand, None, True),
+    }
+
+    # Unterordner ausschalten → Sammlung wird verwaist (nicht gelöscht)
+    env.update_area(tech, disabled_subfolders=["Alt", "Server"])
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.WARNINGS, out
+    assert "Technik – Server: VERWAIST" in out
+    with env.conn() as conn:
+        row = conn.execute(
+            "SELECT status FROM collections WHERE name = 'Technik – Server'"
+        ).fetchone()
+    assert row["status"] == "orphaned"
+
+
+def test_invalid_area_is_skipped_and_blocks_orphan_marking(env: Env, mock_url: str) -> None:
+    env.write("A/x.md")
+    env.write("B/y.md")
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.add_area(name="B", path=str(env.share / "B"), mode="folder")
+    assert _run(env.config, "run")[0] == ExitCode.OK
+
+    # A wird ungültig (keine Lesegruppe): übersprungen, aber nicht als verwaist markiert
+    env.update_area(a, read_groups=[])
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.PARTIAL_FAILURE, out
+    assert "VERWAIST" not in out  # A wird nicht als verwaist markiert
+
+    code, _ = _run(env.config, "validate")
+    assert code == ExitCode.PARTIAL_FAILURE
+
+
+def test_overlapping_area_is_rejected(
+    env: Env, mock_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env.write("A/Sub/x.md")
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.add_area(name="A-Sub", path=str(env.share / "A" / "Sub"), mode="folder")
+    code, _ = _run(env.config, "run")
+    assert code == ExitCode.PARTIAL_FAILURE
+    assert _files(mock_url) == {"A": ["Sub/x.md"]}
+    capsys.readouterr()
+    code, _ = _run(env.config, "validate")
+    assert code == ExitCode.PARTIAL_FAILURE
+    assert "Bereich 'A-Sub'" in capsys.readouterr().err
+
+
+def _py(code: str) -> str:
+    return f'"{sys.executable}" -c "{code}"'
+
+
+def test_hooks_before_and_after(env: Env, mock_url: str, tmp_path: Path) -> None:
+    marker = tmp_path / "after.txt"
+    env.write("Export/.keep")
+    env.add_area(
+        name="Export",
+        path=str(env.share / "Export"),
+        mode="folder",
+        hook_before=_py(
+            "import os,pathlib;pathlib.Path(os.environ['OWUI_SYNC_PATH'],'neu.md').write_text('x')"
+        ),
+        hook_after=_py(
+            "import os,pathlib;"
+            f"pathlib.Path(r'{marker}').write_text(os.environ['OWUI_SYNC_STATUS'])"
+        ),
+    )
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    assert _files(mock_url) == {"Export": ["neu.md"]}
+    assert marker.read_text() == "ok"
+
+
+def test_failing_hook_before_skips_area(env: Env, mock_url: str, tmp_path: Path) -> None:
+    marker = tmp_path / "after.txt"
+    env.write("Export/a.md")
+    env.add_area(
+        name="Export",
+        path=str(env.share / "Export"),
+        mode="folder",
+        hook_before=_py("raise SystemExit(3)"),
+        hook_after=_py(
+            f"open(r'{marker}','w').write(__import__('os').environ['OWUI_SYNC_STATUS'])"
+        ),
+    )
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.PARTIAL_FAILURE, out
+    assert "Exit-Code 3" in out
+    assert _files(mock_url) == {}
+    assert marker.read_text() == "failed"
+
+
+def test_plan_does_not_run_hooks(env: Env, tmp_path: Path) -> None:
+    marker = tmp_path / "before.txt"
+    env.write("Export/a.md")
+    env.add_area(
+        name="Export",
+        path=str(env.share / "Export"),
+        mode="folder",
+        hook_before=_py(f"open(r'{marker}','w')"),
+    )
+    assert _run(env.config, "plan")[0] == ExitCode.OK
+    assert not marker.exists()
+
+
+def test_queue_runs_only_requested_area(env: Env, mock_url: str) -> None:
+    env.write("A/x.md")
+    env.write("B/y.md")
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.add_area(name="B", path=str(env.share / "B"), mode="folder")
+    env.queue(a)
+    env.queue(a)  # doppelter Klick: wird mit erledigt
+
+    code, out = _run(env.config, "run", "--queued", "--wait", "0")
+    assert code == ExitCode.OK, out
+    assert _files(mock_url) == {"A": ["x.md"]}
+    with env.conn() as conn:
+        jobs = conn.execute("SELECT status, run_id FROM jobs ORDER BY id").fetchall()
+        assert [j["status"] for j in jobs] == ["done", "done"]
+        run = conn.execute("SELECT * FROM runs WHERE id = ?", (jobs[0]["run_id"],)).fetchone()
+    assert run["trigger"] == "manual"
+    assert run["selection"] == "A"
+
+
+def test_queue_waits_for_lock_and_resets_stale_jobs(env: Env) -> None:
+    env.write("A/x.md")
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.queue(a)
+    with env.conn() as conn:
+        conn.execute(
+            "INSERT INTO jobs (area_id, requested_by, requested_at, status) "
+            "VALUES (?, 'x', ?, 'running')",
+            (a, portal.now()),
+        )
+    with RunLock(env.state_dir / "owui-folder-sync.lock"):
+        code, _ = _run(env.config, "run", "--queued", "--wait", "0")
+    assert code == ExitCode.WARNINGS
+    with env.conn() as conn:
+        assert [r[0] for r in conn.execute("SELECT status FROM jobs ORDER BY id")] == [
+            "queued",
+            "running",
+        ]
+    code, _ = _run(env.config, "run", "--queued", "--wait", "0")
+    assert code == ExitCode.OK
+    with env.conn() as conn:
+        assert [r[0] for r in conn.execute("SELECT status FROM jobs ORDER BY id")] == [
+            "done",
+            "aborted",
+        ]
+
+
+def test_queue_for_deleted_or_disabled_area(env: Env) -> None:
+    env.write("A/x.md")
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder", enabled=0)
+    env.queue(a)
+    code, _ = _run(env.config, "run", "--queued", "--wait", "0")
+    assert code == ExitCode.ABORTED
+    with env.conn() as conn:
+        row = conn.execute("SELECT status, message FROM jobs").fetchone()
+    assert row["status"] == "aborted"
+    assert "Kein Eintrag/Bereich" in row["message"]
+
+
+def test_run_entry_selects_all_collections_of_area(env: Env, mock_url: str) -> None:
+    env.write("T/Netz/a.md")
+    env.write("T/Server/b.md")
+    env.write("B/y.md")
+    env.add_area(name="T – {subfolder}", path=str(env.share / "T"), mode="subfolders")
+    env.add_area(name="B", path=str(env.share / "B"), mode="folder")
+    code, out = _run(env.config, "run", "--entry", "t – {SUBFOLDER}")
+    assert code == ExitCode.OK, out
+    assert sorted(_files(mock_url)) == ["T – Netz", "T – Server"]
+
+
+def test_missing_database(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "openwebui": {"url": "http://x.local", "api_key_file": "k"},
+                "portal": {"database": str(tmp_path / "fehlt.db")},
+            }
+        ),
+        encoding="utf-8",
+    )
+    code, _ = _run(config, "validate")
+    assert code == ExitCode.ABORTED
+
+
+def test_init_db_rejects_newer_schema(env: Env) -> None:
+    with env.conn() as conn:
+        conn.execute("PRAGMA user_version = 99")
+    code, _ = _run(env.config, "portal", "init-db")
+    assert code == ExitCode.ABORTED
+
+
+# --------------------------------------------------------------------------- #
+# Einheiten
+# --------------------------------------------------------------------------- #
+
+
+def _settings(**kw: Any) -> SyncSettings:
+    return SyncSettings(
+        include=None, max_file_size=1, max_delete_ratio=0.3, delete_guard_min_files=5, **kw
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "ignored"),
+    [
+        ("_Archiv/a.pdf", True),
+        ("Ordner/_archiv/b/c.pdf", True),
+        ("Ordner/x.TMP", True),
+        ("Entwurf Preise.docx", True),
+        ("Handbuch/Kapitel 1.docx", False),
+        ("Handbuch/alt/x.md", True),
+        ("Anderes/alt/x.md", False),
+        ("Intern/x.md", True),
+        ("Intern", False),  # Datei namens "Intern" im Hauptordner
+    ],
+)
+def test_is_ignored(path: str, ignored: bool) -> None:
+    s = _settings(
+        ignore=["_Archiv", "*.tmp", "Entwurf*", "handbuch/alt"],
+        disabled_subfolders=["intern"],
+    )
+    assert s.is_ignored(path) is ignored
+
+
+def test_is_dir_ignored() -> None:
+    s = _settings(ignore=["_Archiv", "a/b"], disabled_subfolders=["Intern"])
+    assert s.is_dir_ignored("Intern")
+    assert s.is_dir_ignored("x/_archiv")
+    assert s.is_dir_ignored("A/B")
+    assert not s.is_dir_ignored("x/y")
+
+
+def test_config_ignore_and_hooks(valid_data: dict[str, Any]) -> None:
+    valid_data["defaults"]["ignore"] = ["_Archiv"]
+    valid_data["sources"][0]["hooks"] = {"before": "echo x", "timeout": 30}
+    valid_data["sources"][0]["disabled_subfolders"] = ["Alt"]
+    valid_data["sources"][1]["ignore"] = ["*.tmp"]
+    valid_data["sources"][1]["disabled_subfolders"] = ["Netz"]
+    config = parse_config(valid_data)
+    folder, sub = config.sources
+    assert config.settings_for(folder).ignore == ["_Archiv"]
+    assert config.settings_for(folder).disabled_subfolders == ["Alt"]
+    assert config.settings_for(sub).ignore == ["*.tmp"]
+    assert config.settings_for(sub).disabled_subfolders == []  # dort über is_excluded
+    assert sub.is_excluded("netz")
+    assert folder.hooks is not None
+    assert folder.hooks.timeout == 30
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("ignore", ["*"], "würde alle Dateien ausschließen"),
+        ("disabled_subfolders", ["a/b"], "nur der Name eines Unterordners"),
+        ("disabled_subfolders", ["A", "a"], "doppelt"),
+    ],
+)
+def test_config_rejects(valid_data: dict[str, Any], field: str, value: Any, message: str) -> None:
+    valid_data["sources"][0][field] = value
+    with pytest.raises(Exception, match=message):
+        parse_config(valid_data)
+
+
+def test_config_without_sources_needs_portal(valid_data: dict[str, Any]) -> None:
+    valid_data["sources"] = []
+    valid_data["portal"] = {"database": "portal.db"}
+    assert parse_config(valid_data).sources == []
+
+
+def test_merge_sources(valid_data: dict[str, Any]) -> None:
+    config = parse_config(valid_data)
+
+    def src(name: str, path: str) -> tuple[str, Source]:
+        return name, Source(name=name, path=path, mode=Mode.FOLDER, read_groups=["G"])
+
+    merged, errors = merge_sources(
+        config,
+        [
+            src("neu", r"\\fs01\Neu"),
+            src("Vertrieb – Handbuch", r"\\fs01\Anders"),
+            src("drin", r"\\fs01\Technik\Doku\Netz"),
+            src("doppelt", r"\\FS01\neu\\"),
+        ],
+    )
+    assert [s.name for s in merged.sources][-1] == "neu"
+    assert len(merged.sources) == 3
+    assert len(errors) == 3
+    assert "bereits vergeben" in errors[0]
+    assert "überschneidet" in errors[1]
+    assert "bereits in 'neu'" in errors[2]

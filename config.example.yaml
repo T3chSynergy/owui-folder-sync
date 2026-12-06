@@ -11,9 +11,18 @@ openwebui:
   # anlegen. OIDC-Anmeldungen ordnen die Benutzer dann automatisch zu.
   create_missing_groups: true
 
+# optional: Bereiche aus dem Self-Service-Portal (docs/portal.md). Die Datei legt
+# "owui-folder-sync portal init-db" an. Mit Portal darf "sources" auch leer sein.
+# portal:
+#   database: C:\ProgramData\owui-folder-sync\portal.db
+
 defaults:
   # Positivliste der Dateitypen (ohne Groß-/Kleinschreibung). Weglassen = alle.
   include: ["*.pdf", "*.docx", "*.xlsx", "*.pptx", "*.txt", "*.md"]
+  # Ausschlussliste für Ordner- und Dateinamen (ohne Groß-/Kleinschreibung, * und ?
+  # erlaubt). Ohne "/" gilt ein Muster für jeden Ordner- und Dateinamen, mit "/" für
+  # den Pfad im Quellordner. Ausgeschlossene Ordner werden gar nicht erst eingelesen.
+  # ignore: ["_Archiv", "Entwurf*", "*.tmp"]
   # Größenlimit je Datei; Vorgabe ohne Angabe ist 1gb (praktisch keine Grenze).
   max_file_size: 1gb
   max_delete_ratio: 0.3       # mehr als 30 % Löschungen → Sammlung nicht anfassen
@@ -27,6 +36,14 @@ sources:
     read_groups: ["OWUI-KB-Vertrieb"]
     # optional: Beschreibung der Sammlung in Open WebUI
     description: "Vertriebshandbuch mit Preisen, Prozessen und Vorlagen"
+    # optional: Unterordner der 1. Ebene herausfiltern (im Portal "ausschalten")
+    # disabled_subfolders: ["Intern"]
+    # optional: Befehle vor und nach der Replikation (Shell des Systems, Konto des Syncs).
+    # Scheitert "before", wird der Eintrag übersprungen. Siehe docs/portal.md.
+    # hooks:
+    #   before: powershell.exe -NoProfile -File C:\Skripte\Export-Handbuch.ps1
+    #   after: powershell.exe -NoProfile -File C:\Skripte\Melden.ps1
+    #   timeout: 600
     # optional: vorhandene, von Hand angelegte Sammlung übernehmen (ID aus Open WebUI);
     # im Modus "subfolders" eine Zuordnung Unterordner → ID. Vorher "plan" ansehen!
     # adopt: "3f0c1a2b-…"

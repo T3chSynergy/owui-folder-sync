@@ -42,6 +42,9 @@ class EventId(IntEnum):
     GROUP_PROBLEM = 2004
     ORPHANED = 2005
     FILES_SKIPPED = 2006
+    AREA_INVALID = 2007
+    HOOK_FAILED = 2008
+    PORTAL_PROBLEM = 2009
 
 
 @dataclass(frozen=True)

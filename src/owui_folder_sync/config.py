@@ -22,6 +22,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -134,6 +135,31 @@ def _check_include(value: list[str] | None) -> list[str] | None:
     return value
 
 
+def _check_ignore(value: list[str] | None) -> list[str] | None:
+    for pattern in value or []:
+        if pattern.strip("/\\*?") == "":
+            raise ValueError(f"Ausschlussmuster {pattern!r} würde alle Dateien ausschließen")
+    return value
+
+
+def _check_subfolder_names(value: list[str]) -> list[str]:
+    seen: set[str] = set()
+    for name in value:
+        if any(c in name for c in "\\/*?"):
+            raise ValueError(
+                f"Unterordner {name!r}: nur der Name eines Unterordners der 1. Ebene, "
+                "ohne Pfad und ohne Platzhalter"
+            )
+        if name.lower() in seen:
+            raise ValueError(f"Unterordner {name!r} ist doppelt eingetragen")
+        seen.add(name.lower())
+    return value
+
+
+def _matches_any(text: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(text, p.lower().replace("\\", "/")) for p in patterns)
+
+
 class SyncDefaults(_Strict):
     """Vorgaben für alle Einträge; jeder Eintrag kann sie einzeln überschreiben.
 
@@ -143,6 +169,8 @@ class SyncDefaults(_Strict):
     """
 
     include: list[NonEmptyStr] | None = None
+    ignore: list[NonEmptyStr] | None = None
+    """Ausschlussliste für Ordner- und Dateinamen (z. B. ``_Archiv``, ``*.tmp``)."""
     max_file_size: int = DEFAULT_MAX_FILE_SIZE
     max_delete_ratio: float = Field(default=0.3, ge=0.0, le=1.0)
     delete_guard_min_files: int = Field(default=5, ge=0)
@@ -157,6 +185,25 @@ class SyncDefaults(_Strict):
     def _include_not_empty(cls, value: list[str] | None) -> list[str] | None:
         return _check_include(value)
 
+    @field_validator("ignore")
+    @classmethod
+    def _ignore_not_everything(cls, value: list[str] | None) -> list[str] | None:
+        return _check_ignore(value)
+
+
+class Hooks(_Strict):
+    """Befehle vor und nach der Replikation eines Eintrags (nur vom Admin gepflegt).
+
+    Die Befehle laufen unter dem Dienstkonto des Syncs, mit ``cmd /c`` unter
+    Windows bzw. ``/bin/sh -c`` sonst. Scheitert ``before`` (Exit-Code ungleich 0
+    oder Zeitlimit), wird der Eintrag übersprungen und nichts als verwaist markiert.
+    """
+
+    before: NonEmptyStr | None = None
+    after: NonEmptyStr | None = None
+    timeout: int = Field(default=600, gt=0)
+    """Zeitlimit je Befehl in Sekunden."""
+
 
 class Source(_Strict):
     name: NonEmptyStr
@@ -164,7 +211,14 @@ class Source(_Strict):
     mode: Mode
     read_groups: Annotated[list[NonEmptyStr], Field(min_length=1)]
     exclude: list[NonEmptyStr] = Field(default_factory=list)
+    disabled_subfolders: list[NonEmptyStr] = Field(default_factory=list)
+    """Ausgeschaltete Unterordner der 1. Ebene (im Portal gepflegt).
+
+    Modus ``subfolders``: wie ``exclude``, der Unterordner wird keine Sammlung.
+    Modus ``folder``: der Unterordner wird aus der einen Sammlung herausgefiltert.
+    """
     description: NonEmptyStr | None = None
+    hooks: Hooks | None = None
     adopt: NonEmptyStr | dict[NonEmptyStr, NonEmptyStr] | None = None
     """Vorhandene, von Hand angelegte Sammlung übernehmen (ID aus Open WebUI).
 
@@ -173,6 +227,7 @@ class Source(_Strict):
 
     # optionale Überschreibungen der Vorgaben
     include: list[NonEmptyStr] | None = None
+    ignore: list[NonEmptyStr] | None = None
     max_file_size: int | None = None
     max_delete_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
     delete_guard_min_files: int | None = Field(default=None, ge=0)
@@ -186,6 +241,16 @@ class Source(_Strict):
     @classmethod
     def _include_not_empty(cls, value: list[str] | None) -> list[str] | None:
         return _check_include(value)
+
+    @field_validator("ignore")
+    @classmethod
+    def _ignore_not_everything(cls, value: list[str] | None) -> list[str] | None:
+        return _check_ignore(value)
+
+    @field_validator("disabled_subfolders")
+    @classmethod
+    def _check_disabled(cls, value: list[str]) -> list[str]:
+        return _check_subfolder_names(value)
 
     @field_validator("path")
     @classmethod
@@ -281,6 +346,8 @@ class Source(_Strict):
         (``*``, ``?``) sind erlaubt.
         """
         name = subfolder.lower()
+        if any(d.lower() == name for d in self.disabled_subfolders):
+            return True
         return any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in self.exclude)
 
 
@@ -291,6 +358,41 @@ class SyncSettings(_Strict):
     max_file_size: int
     max_delete_ratio: float
     delete_guard_min_files: int
+    ignore: list[str] = Field(default_factory=list)
+    disabled_subfolders: list[str] = Field(default_factory=list)
+    """Nur im Modus ``folder``: Unterordner der 1. Ebene, die herausgefiltert werden."""
+
+    def is_ignored(self, relative_path: str) -> bool:
+        """True, wenn die Datei über die Ausschlussliste oder einen ausgeschalteten
+        Unterordner wegfällt.
+
+        Muster ohne ``/`` gelten für **jeden** Bestandteil des Pfads, also für
+        Ordner- und Dateinamen (``_Archiv`` schließt den ganzen Ordner aus,
+        ``*.tmp`` die Dateien). Muster mit ``/`` gelten für den Pfad relativ zum
+        Quellordner, auch für einen Ordner darin (``Handbuch/alt`` schließt alles
+        darunter aus). Vergleich ohne Groß-/Kleinschreibung.
+        """
+        return self._ignored(relative_path, is_dir=False)
+
+    def is_dir_ignored(self, relative_dir: str) -> bool:
+        """Wie ``is_ignored``, für einen Ordner (relativ zum Quellordner).
+
+        Ein ausgeschlossener Ordner wird gar nicht erst eingelesen.
+        """
+        return self._ignored(relative_dir, is_dir=True)
+
+    def _ignored(self, relative_path: str, *, is_dir: bool) -> bool:
+        path = relative_path.lower().replace("\\", "/").strip("/")
+        parts = path.split("/")
+        in_subfolder = is_dir or len(parts) > 1
+        if in_subfolder and any(parts[0] == d.lower() for d in self.disabled_subfolders):
+            return True
+        names = [p for p in self.ignore if "/" not in p.replace("\\", "/")]
+        paths = [p for p in self.ignore if "/" in p.replace("\\", "/")]
+        prefixes = ["/".join(parts[: i + 1]) for i in range(len(parts))]
+        return any(_matches_any(part, names) for part in parts) or any(
+            _matches_any(prefix, paths) for prefix in prefixes
+        )
 
     def is_included(self, relative_path: str) -> bool:
         """True, wenn die Datei laut Positivliste ``include`` übertragen wird.
@@ -310,11 +412,26 @@ class SyncSettings(_Strict):
         return False
 
 
+class PortalSettings(_Strict):
+    """Bereiche aus dem Self-Service-Portal (siehe docs/portal.md)."""
+
+    database: NonEmptyStr
+    """Pfad der SQLite-Datei des Portals, z. B. ``C:\\ProgramData\\owui-folder-sync\\portal.db``."""
+
+
 class Config(_Strict):
     openwebui: OpenWebUISettings
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
     defaults: SyncDefaults = Field(default_factory=SyncDefaults)
-    sources: Annotated[list[Source], Field(min_length=1)]
+    portal: PortalSettings | None = None
+    sources: list[Source] = Field(default_factory=list)
+
+    @field_validator("sources")
+    @classmethod
+    def _sources_or_portal(cls, value: list[Source], info: ValidationInfo) -> list[Source]:
+        if not value and info.data.get("portal") is None:
+            raise ValueError("Darf nicht leer sein (außer die Bereiche kommen aus 'portal')")
+        return value
 
     @model_validator(mode="after")
     def _check_sources(self) -> Self:
@@ -373,11 +490,45 @@ class Config(_Strict):
                 if source.delete_guard_min_files is not None
                 else d.delete_guard_min_files
             ),
+            ignore=(source.ignore if source.ignore is not None else d.ignore) or [],
+            disabled_subfolders=(source.disabled_subfolders if source.mode is Mode.FOLDER else []),
         )
 
     def find_source(self, name: str) -> Source | None:
         """Eintrag mit diesem Namen (ohne Groß-/Kleinschreibung)."""
         return next((s for s in self.sources if s.name.lower() == name.lower()), None)
+
+
+def merge_sources(config: Config, extra: list[tuple[str, Source]]) -> tuple[Config, list[str]]:
+    """Weitere Einträge (z. B. Bereiche aus dem Portal) zu ``config`` hinzufügen.
+
+    Jeder Eintrag wird einzeln gegen die bereits angenommenen geprüft (Name,
+    überlappende Ordner, ``adopt``). Ein fehlerhafter Eintrag wird verworfen und
+    gemeldet; die übrigen bleiben gültig. ``extra`` enthält Paare (Bezeichnung, Eintrag).
+    """
+    accepted = list(config.sources)
+    errors: list[str] = []
+    for label, src in extra:
+        problem = None
+        for other in accepted:
+            if other.name.lower() == src.name.lower():
+                problem = f"Name {src.name!r} ist bereits vergeben"
+            elif other.key == src.key:
+                problem = f"Ordner {src.path!r} ist bereits in {other.name!r} eingetragen"
+            elif is_same_or_inside(src.key, other.key) or is_same_or_inside(other.key, src.key):
+                problem = (
+                    f"Ordner {src.path!r} überschneidet sich mit {other.name!r} "
+                    f"({other.path!r}); ein Ordner darf nur von einem Eintrag erfasst werden"
+                )
+            elif set(src.adopt_ids()) & set(other.adopt_ids()):
+                problem = f"Eine Sammlung aus 'adopt' wird bereits von {other.name!r} übernommen"
+            if problem:
+                break
+        if problem:
+            errors.append(f"{label}: {problem}")
+        else:
+            accepted.append(src)
+    return config.model_copy(update={"sources": accepted}), errors
 
 
 # --------------------------------------------------------------------------- #

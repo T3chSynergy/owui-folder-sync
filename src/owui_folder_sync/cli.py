@@ -1,5 +1,5 @@
-"""Einstiegspunkt ``owui-folder-sync`` mit den Befehlen ``validate``, ``plan``, ``run``
-und ``store-api-key``."""
+"""Einstiegspunkt ``owui-folder-sync`` mit den Befehlen ``validate``, ``plan``, ``run``,
+``store-api-key`` und ``portal init-db``."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
-from owui_folder_sync import __version__, runtime
+from owui_folder_sync import __version__, portal, runtime
 from owui_folder_sync.alerts import default_alerter
-from owui_folder_sync.config import Config, ConfigError, Mode, load_config
+from owui_folder_sync.config import Config, ConfigError, Mode, load_config, merge_sources
 from owui_folder_sync.exitcodes import ExitCode
+from owui_folder_sync.jobqueue import process_queue
 from owui_folder_sync.logs import setup_logging
 from owui_folder_sync.runner import Options, Runner, print_report
 
@@ -50,16 +51,38 @@ def build_parser() -> argparse.ArgumentParser:
     plan = sub.add_parser("plan", help="Zeigen, was ein Lauf ändern würde (ändert nichts)")
     run = sub.add_parser("run", help="Synchronisation ausführen")
     for p in (plan, run):
-        p.add_argument(
+        which = p.add_mutually_exclusive_group()
+        which.add_argument(
             "--source",
             metavar="NAME",
             help="Nur die Sammlung mit diesem Namen bearbeiten",
         )
+        which.add_argument(
+            "--entry",
+            metavar="NAME",
+            help="Nur den Eintrag/Bereich mit diesem Namen bearbeiten (alle seine Sammlungen)",
+        )
+        if p is run:
+            which.add_argument(
+                "--queued",
+                action="store_true",
+                help="Offene Sofort-Replikationen aus dem Portal abarbeiten",
+            )
+    run.add_argument(
+        "--wait",
+        type=int,
+        default=60,
+        metavar="MINUTEN",
+        help="Mit --queued: so lange auf einen laufenden Lauf warten (Standard: 60)",
+    )
     sub.add_parser(
         "store-api-key",
         help="API-Key von der Standardeingabe lesen und in api_key_file speichern "
         "(unter Windows mit DPAPI für das ausführende Konto verschlüsselt)",
     )
+    portal_cmd = sub.add_parser("portal", help="Datenbank des Self-Service-Portals")
+    portal_sub = portal_cmd.add_subparsers(dest="portal_command", required=True, metavar="AKTION")
+    portal_sub.add_parser("init-db", help="portal.db anlegen oder auf die aktuelle Version heben")
     run.add_argument(
         "--allow-mass-delete",
         action="store_true",
@@ -68,8 +91,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_summary(config: Config, out: TextIO) -> None:
+def _print_summary(config: Config, out: TextIO, areas: int = 0) -> None:
     print(f"Konfiguration gültig: {len(config.sources)} Eintrag/Einträge", file=out)
+    if config.portal is not None:
+        print(f"davon {areas} Bereich(e) aus dem Portal ({config.portal.database})", file=out)
     print(f"Open WebUI: {config.openwebui.url}", file=out)
     for src in config.sources:
         settings = config.settings_for(src)
@@ -79,6 +104,14 @@ def _print_summary(config: Config, out: TextIO) -> None:
         print(f"    Lesegruppen: {', '.join(src.read_groups)}", file=out)
         if src.exclude:
             print(f"    Ausgenommen: {', '.join(src.exclude)}", file=out)
+        if src.disabled_subfolders:
+            print(f"    Ausgeschaltet: {', '.join(src.disabled_subfolders)}", file=out)
+        if settings.ignore:
+            print(f"    Ausschluss:  {', '.join(settings.ignore)}", file=out)
+        if src.hooks and src.hooks.before:
+            print(f"    Davor:       {src.hooks.before}", file=out)
+        if src.hooks and src.hooks.after:
+            print(f"    Danach:      {src.hooks.after}", file=out)
         include = ", ".join(settings.include) if settings.include else "alle Dateitypen"
         size = _human_size(settings.max_file_size)
         print(f"    Dateien:     {include}; max. Größe {size}", file=out)
@@ -96,12 +129,12 @@ def _human_size(n: int) -> str:
     return f"{n} Bytes"
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "run" and args.allow_mass_delete and not args.source:
-        parser.error("--allow-mass-delete ist nur zusammen mit --source erlaubt")
+    if args.command == "run" and args.allow_mass_delete and not (args.source or args.entry):
+        parser.error("--allow-mass-delete ist nur zusammen mit --source oder --entry erlaubt")
 
     config_path = args.config or Path(default_config_path())
     try:
@@ -112,9 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  - {line}", file=sys.stderr)
         return ExitCode.ABORTED
 
+    if args.command == "portal":
+        return _portal_command(config)
+
     if args.command == "validate":
-        _print_summary(config, sys.stdout)
-        return ExitCode.OK
+        return _validate(config)
 
     if args.command == "store-api-key":
         key = sys.stdin.readline().strip()
@@ -127,14 +162,54 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     dry_run = args.command == "plan"
     setup_logging(None if dry_run else runtime.log_dir(config), verbose=args.verbose)
+    alerter = default_alerter()
+    if getattr(args, "queued", False):
+        return process_queue(config, lambda: Runner(config, alerter), wait=args.wait * 60.0)
     options = Options(
         dry_run=dry_run,
         source=args.source,
+        entry=args.entry,
         allow_mass_delete=getattr(args, "allow_mass_delete", False),
+        trigger="cli" if (args.source or args.entry) else "scheduled",
     )
-    report = Runner(config, default_alerter()).run(options)
+    report = Runner(config, alerter).run(options)
     print_report(report, sys.stdout)
     return report.exit_code
+
+
+def _validate(config: Config) -> int:
+    areas = 0
+    errors: list[str] = []
+    if config.portal is not None:
+        try:
+            with portal.connect(config.portal.database) as conn:
+                loaded = portal.load_areas(conn)
+        except portal.PortalError as exc:
+            print(f"Portal: {exc}", file=sys.stderr)
+            return ExitCode.ABORTED
+        config, merge_errors = merge_sources(config, loaded.sources)
+        errors = loaded.errors + merge_errors
+        areas = len(loaded.sources) - len(merge_errors)
+    _print_summary(config, sys.stdout, areas)
+    if errors:
+        print("Bereiche mit Fehlern (werden übersprungen):", file=sys.stderr)
+        for line in errors:
+            print(f"  - {line}", file=sys.stderr)
+        return ExitCode.PARTIAL_FAILURE
+    return ExitCode.OK
+
+
+def _portal_command(config: Config) -> int:
+    if config.portal is None:
+        print("In der Konfiguration fehlt der Abschnitt 'portal'.", file=sys.stderr)
+        return ExitCode.ABORTED
+    try:
+        version = portal.init_db(config.portal.database)
+    except portal.PortalError as exc:
+        print(str(exc), file=sys.stderr)
+        return ExitCode.ABORTED
+    print(f"Portal-Datenbank bereit (Schema-Version {version}): {config.portal.database}")
+    return ExitCode.OK
 
 
 if __name__ == "__main__":  # pragma: no cover
