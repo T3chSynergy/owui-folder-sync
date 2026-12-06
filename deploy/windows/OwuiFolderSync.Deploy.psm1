@@ -21,6 +21,9 @@ $script:EventSource = 'owui-folder-sync'
 $script:TaskPath = '\owui-folder-sync\'
 $script:RunTaskName = 'Synchronisation'
 $script:PlanTaskName = 'Probelauf'
+$script:QueueTaskName = 'Sofort'
+$script:PortalSiteName = 'owui-folder-sync'
+$script:PortalAppPool = 'owui-folder-sync-portal'
 
 $script:SidSystem = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18'
 $script:SidAdministrators = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
@@ -40,6 +43,9 @@ function Get-OwuiDefault {
         TaskPath     = $script:TaskPath
         RunTaskName  = $script:RunTaskName
         PlanTaskName = $script:PlanTaskName
+        QueueTaskName = $script:QueueTaskName
+        PortalSiteName = $script:PortalSiteName
+        PortalAppPool = $script:PortalAppPool
     }
 }
 
@@ -381,6 +387,38 @@ function Invoke-OwuiTaskAndWait {
     }
 }
 
+function Grant-OwuiTaskStart {
+    <#
+    .SYNOPSIS
+        Erlaubt einem Konto, eine geplante Aufgabe zu starten (Lesen und Ausführen).
+    .DESCRIPTION
+        Das Portal läuft unter dem Dienstkonto und startet die Aufgabe "Sofort"
+        mit schtasks.exe /Run. Dafür braucht das Konto auf der Aufgabe die Rechte
+        GR und GX. Ergänzt die DACL der Aufgabe, falls der Eintrag fehlt.
+    .OUTPUTS
+        $true, wenn der Eintrag ergänzt wurde; $false, wenn er schon vorhanden war.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string] $TaskPath,
+        [Parameter(Mandatory)][string] $TaskName,
+        [Parameter(Mandatory)][System.Security.Principal.SecurityIdentifier] $Sid
+    )
+    $service = New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $folderPath = $TaskPath.TrimEnd('\')
+    if (-not $folderPath) { $folderPath = '\' }
+    $task = $service.GetFolder($folderPath).GetTask($TaskName)
+    $dacl = 4  # DACL_SECURITY_INFORMATION
+    $sddl = $task.GetSecurityDescriptor($dacl)
+    if ($sddl -match [regex]::Escape(";;;$($Sid.Value))")) {
+        return $false
+    }
+    $task.SetSecurityDescriptor($sddl + "(A;;GRGX;;;$($Sid.Value))", 0)
+    return $true
+}
+
 function Get-OwuiPowerShellExe {
     <#
     .SYNOPSIS
@@ -395,4 +433,4 @@ function Get-OwuiPowerShellExe {
 Export-ModuleMember -Function Get-OwuiDefault, Write-OwuiStep, Write-OwuiInfo, Write-OwuiOk,
     Assert-OwuiAdministrator, Resolve-OwuiGmsa, Resolve-OwuiPasswordAccount, Set-OwuiAcl,
     Grant-OwuiBatchLogonRight, Test-OwuiBatchLogonRight, Register-OwuiTask, Invoke-OwuiTaskAndWait,
-    Get-OwuiPowerShellExe
+    Grant-OwuiTaskStart, Get-OwuiPowerShellExe

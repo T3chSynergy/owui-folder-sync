@@ -32,6 +32,9 @@
     8. Geplante Aufgaben unter dem gMSA anlegen:
          \owui-folder-sync\Synchronisation  täglich, owui-folder-sync run
          \owui-folder-sync\Probelauf        ohne Zeitplan, owui-folder-sync plan
+         \owui-folder-sync\Sofort           ohne Zeitplan, owui-folder-sync run --queued
+                                           (Sofort-Replikationen aus dem Portal; das
+                                           Dienstkonto darf sie selbst starten)
        Die tägliche Aufgabe wird beim ersten Anlegen DEAKTIVIERT angelegt und
        erst mit -EnableTask (nach der Abnahme) eingeschaltet. Bei einem Update
        bleibt ihr Zustand (aktiv/inaktiv) erhalten.
@@ -39,10 +42,10 @@
     Den API-Key speichert danach Set-OwuiApiKey.ps1.
 
     Statt des gMSA lässt sich mit -ServiceAccountCredential ein normales Konto
-    mit Kennwort verwenden. Das ist für Test-Server ohne gMSA und für die
-    Probe-Installation in GitHub Actions gedacht, nicht für den Betrieb: Das
-    Kennwort liegt dann in der Aufgabenplanung und wechselt nicht automatisch.
-    Schritt 1 entfällt in diesem Fall.
+    mit Kennwort verwenden: für Test-Server, die Probe-Installation in GitHub
+    Actions und für den Start, bis auf ein gMSA umgestellt wird (docs/portal.md,
+    „Umstieg auf gMSA“). Das Kennwort liegt dann in der Aufgabenplanung und
+    wechselt nicht automatisch. Schritt 1 entfällt in diesem Fall.
 
 .PARAMETER GmsaAccount
     Das gMSA, z. B. "FIRMA\gmsa-owuisync$" (Domäne und "$" sind optional).
@@ -141,7 +144,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Konto') {
     $svc = Resolve-OwuiPasswordAccount -Name $ServiceAccountCredential.UserName
     $svc.Credential = $ServiceAccountCredential
     Write-OwuiInfo "Konto: $($svc.Account) ($($svc.Sid.Value))"
-    Write-Warning 'Konto mit Kennwort statt gMSA: nur für Test-Server und CI gedacht, nicht für den Betrieb.'
+    Write-Warning ('Konto mit Kennwort statt gMSA: Kennwortwechsel muss von Hand in den Aufgaben (und im ' +
+        'App-Pool des Portals) nachgetragen werden. Später auf ein gMSA umstellen, siehe docs/portal.md.')
 }
 else {
     Write-OwuiStep 'gMSA prüfen'
@@ -353,6 +357,21 @@ Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.PlanTaskName 
     -Action (New-WrapperAction 'plan') -Settings $planSettings `
     -Description 'owui-folder-sync: Probelauf (owui-folder-sync plan), ändert nichts. Ausgabe in logs\letzter-plan.txt'
 Write-OwuiOk "$($defaults.TaskPath)$($defaults.PlanTaskName): manuell starten"
+
+# Sofort-Replikation aus dem Portal: arbeitet die Warteschlange in portal.db ab.
+# "Queue": Wird die Aufgabe gestartet, während sie läuft, startet sie danach noch
+# einmal und erfasst so auch Aufträge, die während des Laufs dazugekommen sind.
+$queueSettings = New-ScheduledTaskSettingsSet -MultipleInstances Queue `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -Account $svc `
+    -Action (New-WrapperAction 'queued') -Settings $queueSettings `
+    -Description 'owui-folder-sync: Sofort-Replikationen aus dem Portal (owui-folder-sync run --queued)'
+if (Grant-OwuiTaskStart -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -Sid $svc.Sid) {
+    Write-OwuiOk "$($defaults.TaskPath)$($defaults.QueueTaskName): vom Portal gestartet; Dienstkonto darf sie starten"
+}
+else {
+    Write-OwuiOk "$($defaults.TaskPath)$($defaults.QueueTaskName): vom Portal gestartet"
+}
 
 # Zusammenfassung -------------------------------------------------------------
 Write-OwuiStep 'Installation abgeschlossen'
