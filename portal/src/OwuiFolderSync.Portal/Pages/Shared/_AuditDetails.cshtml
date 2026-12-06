@@ -1,0 +1,13 @@
+@model string?
+@{
+    var lines = OwuiFolderSync.Portal.AuditLabels.Describe(Model);
+}
+@if (lines.Count > 0)
+{
+    <dl class="audit">
+        @foreach (var (field, text) in lines)
+        {
+            <dt>@field</dt><dd>@text</dd>
+        }
+    </dl>
+}

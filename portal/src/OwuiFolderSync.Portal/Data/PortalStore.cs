@@ -11,7 +11,12 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
     /// <summary>Schema-Version, die dieses Portal erwartet (siehe portal_schema.sql).</summary>
     public const int SchemaVersion = 1;
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
+    // Umlaute und Gedankenstriche lesbar speichern (nur für die Datenbank, nie in HTML ausgegeben)
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private string Now() =>
         time.GetUtcNow().ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'", CultureInfo.InvariantCulture);

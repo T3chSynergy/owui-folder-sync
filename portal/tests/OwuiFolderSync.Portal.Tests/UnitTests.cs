@@ -59,4 +59,19 @@ public sealed class UnitTests
         Assert.NotNull(list.Error);
         Assert.Empty(list.Items);
     }
+
+    [Fact]
+    public void Audit_details_are_readable()
+    {
+        var diff = AuditLabels.Describe(
+            """{"disabled_subfolders":{"alt":[],"neu":["Altger\u00E4te"]},"include":{"alt":null,"neu":["*.pdf","*.md"]}}""");
+        Assert.Equal([("Ausgeschaltet", "keine → Altgeräte"), ("Dateitypen", "Vorgabe → *.pdf, *.md")], diff);
+
+        var created = AuditLabels.Describe(
+            """{"name":"Technik","mode":"subfolders","include":null,"exclude":[],"max_delete_ratio":0.3,"enabled":true}""");
+        Assert.Equal([("Name", "Technik"), ("Modus", "Unterordner"), ("Löschschutz", "30 %"), ("Eingeschaltet", "ja")], created);
+
+        Assert.Empty(AuditLabels.Describe(null));
+        Assert.Equal([("", "kein JSON")], AuditLabels.Describe("kein JSON"));
+    }
 }

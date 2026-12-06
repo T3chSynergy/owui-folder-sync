@@ -52,3 +52,6 @@ dl.facts dd { margin: 0; }
 .s-warnings, .j-warnings, .s-orphaned, .x-1, .j-queued, .j-running { color: var(--warn); }
 .s-failed, .s-blocked, .j-failed, .j-blocked, .j-aborted, .x-2, .x-3 { color: var(--bad); }
 @media (max-width: 760px) { .cols, .cols.three { grid-template-columns: 1fr; } }
+dl.audit { display: grid; grid-template-columns: max-content 1fr; gap: .1rem .75rem; margin: 0; font-size: .88em; }
+dl.audit dt { color: var(--muted); }
+dl.audit dd { margin: 0; overflow-wrap: anywhere; }

@@ -17,7 +17,7 @@ else
                 <td>@e.User</td>
                 <td>@if (e.AreaId is not null && e.AreaName is not null) { <a asp-page="/Areas/Detail" asp-route-id="@e.AreaId">@e.AreaName</a> } else { <span class="small">(gelöscht)</span> }</td>
                 <td>@AuditLabels.Label(e.Action)</td>
-                <td><code class="small">@e.Details</code></td>
+                <td><partial name="_AuditDetails" model="e.Details" /></td>
             </tr>
         }
         </tbody>

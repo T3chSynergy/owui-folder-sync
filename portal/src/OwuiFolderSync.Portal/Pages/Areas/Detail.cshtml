@@ -79,7 +79,7 @@
                     @if (a.IsSubfolders)
                     {
                         <td>@if (c is not null) { if (Model.CollectionLink(c) is { } link) { <a href="@link" target="_blank" rel="noopener">@c.Name</a> } else { @c.Name } }</td>
-                        <td>@if (c is not null) { <span class="status s-@c.Status">@RunStatuses.Label(c.Status)</span> <span class="small">@c.Unchanged + @c.Added neu, @c.Modified geändert, @c.Deleted entfernt</span> }</td>
+                        <td>@if (c is not null) { <span class="status s-@c.Status">@RunStatuses.Label(c.Status)</span> <span class="small">@c.Added neu, @c.Modified geändert, @c.Deleted entfernt, @c.Unchanged unverändert</span> }</td>
                     }
                 </tr>
             }
@@ -150,7 +150,7 @@
             <tbody>
             @foreach (var e in Model.Audit)
             {
-                <tr><td>@Fmt.Time(e.At)</td><td>@e.User</td><td>@AuditLabels.Label(e.Action)</td><td><code class="small">@e.Details</code></td></tr>
+                <tr><td>@Fmt.Time(e.At)</td><td>@e.User</td><td>@AuditLabels.Label(e.Action)</td><td><partial name="_AuditDetails" model="e.Details" /></td></tr>
             }
             </tbody>
         </table>
