@@ -204,6 +204,8 @@ Nach einer Änderung den App-Pool recyceln.
 
 ## Start mit normalem Dienstkonto
 
+Schritt-für-Schritt-Anleitung für einen Test-Server: [test-ohne-gmsa.md](test-ohne-gmsa.md).
+
 Für einen schnellen Start laufen Sync und Portal unter einem **normalen
 Domänenkonto mit Kennwort** (z. B. `FIRMA\svc-owui-sync`). Das Konto braucht:
 

@@ -347,6 +347,9 @@ Das Portal (Bereiche im Browser pflegen, Sofort-Replikation) wird nach diesen
 Schritten mit `Install-OwuiPortal.ps1` installiert. Voraussetzungen, SPN,
 Start mit normalem Dienstkonto und Umstieg auf gMSA: [portal.md](portal.md).
 
+**Test-Server ohne gMSA:** Schritt für Schritt mit einem normalen Dienstkonto in
+[test-ohne-gmsa.md](test-ohne-gmsa.md).
+
 ## Probe-Installation in CI
 
 Der Job „Windows (Probe-Installation)“ in
