@@ -492,7 +492,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           # IIS zuerst, sonst trägt das Hosting Bundle das ASP.NET Core Module nicht ein
-          Install-WindowsFeature Web-Server, Web-Windows-Auth, Web-AppInit, Web-Scripting-Tools, Web-Mgmt-Console | Format-Table
+          $features = 'Web-Server', 'Web-Windows-Auth', 'Web-AppInit', 'Web-Scripting-Tools', 'Web-Mgmt-Console'
+          Install-WindowsFeature $features | Format-Table
           $meta = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
           $file = $meta.releases[0].'aspnetcore-runtime'.files | Where-Object name -eq 'dotnet-hosting-win.exe'
           $exe = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-win.exe'
@@ -541,7 +542,8 @@ jobs:
           $recycle = $poolItem.recycling.periodicRestart.time
           $preload = (Get-Item 'IIS:\Sites\owui-folder-sync').applicationDefaults.preloadEnabled
           Write-Host "startMode=$mode idleTimeout=$idle periodicRestart=$recycle preloadEnabled=$preload"
-          if ("$mode" -ne 'AlwaysRunning' -or $idle -ne [TimeSpan]::Zero -or $recycle -ne [TimeSpan]::Zero -or "$preload" -ne 'True') {
+          $always = "$mode" -eq 'AlwaysRunning' -and "$preload" -eq 'True'
+          if (-not $always -or $idle -ne [TimeSpan]::Zero -or $recycle -ne [TimeSpan]::Zero) {
             throw 'App-Pool ist nicht fuer den Dauerbetrieb eingestellt.'
           }
 
@@ -565,7 +567,8 @@ jobs:
           function Invoke-Sql([string] $Sql) {
             # Eine Zeile je Datensatz, Spalten mit | getrennt; Aenderungen werden gespeichert
             $code = 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); ' +
-              '[print(chr(124).join(str() if v is None else str(v) for v in r)) for r in c.execute(sys.argv[2])]; c.commit()'
+              '[print(chr(124).join(str() if v is None else str(v) for v in r)) for r in c.execute(sys.argv[2])]; ' +
+              'c.commit()'
             @(& $python -c $code $db $Sql)
           }
           function Wait-PortalJob([string[]] $Until, [int] $Minutes = 5) {
@@ -644,7 +647,9 @@ jobs:
           Restart-WebAppPool -Name 'owui-folder-sync-portal'
           Write-Host "App-Pool recycelt, Sync-Prozess $($job[3]) laeuft weiter"
           $job = Wait-PortalJob -Until 'done', 'warnings', 'failed', 'blocked', 'aborted', 'cancelled'
-          if ($job[0] -notin 'done', 'warnings') { throw "Gesamtlauf nach Recycling endet mit '$($job[0])': $($job[2])" }
+          if ($job[0] -notin 'done', 'warnings') {
+            throw "Gesamtlauf nach Recycling endet mit '$($job[0])': $($job[2])"
+          }
           # Nach dem Recycling meldet sich die Zeitsteuerung wieder (preloadEnabled, ohne Aufruf)
           Start-Sleep -Seconds 30
           $beat2 = Invoke-Sql "SELECT value FROM meta WHERE key = 'scheduler_heartbeat'"
