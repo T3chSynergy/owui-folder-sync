@@ -324,3 +324,6 @@ Write-OwuiInfo "Adresse:       ${protocol}://$HostName`:$Port/"
 Write-OwuiInfo "Programm:      $portalDir"
 Write-OwuiInfo "Einstellungen: $settingsFile"
 Write-OwuiInfo "Datenbank:     $database"
+
+# Exit-Code von robocopy/setspn nicht an den Aufrufer durchreichen
+exit 0
