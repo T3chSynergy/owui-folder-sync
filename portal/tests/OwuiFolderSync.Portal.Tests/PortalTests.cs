@@ -1,0 +1,345 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using OwuiFolderSync.Portal.Data;
+
+namespace OwuiFolderSync.Portal.Tests;
+
+public sealed class PortalTests : IDisposable
+{
+    private const string Editors = "FIRMA\\OWUI-KB-Technik-Pflege";
+    private readonly PortalFactory _factory = new();
+    private readonly string _share;
+
+    public PortalTests()
+    {
+        _share = Path.Combine(_factory.Dir, "share", "Technik");
+        foreach (var d in new[] { "Netz", "Server", "_Archiv", ".versteckt" })
+        {
+            Directory.CreateDirectory(Path.Combine(_share, d));
+        }
+    }
+
+    public void Dispose() => _factory.Dispose();
+
+    private PortalStore Store => _factory.Services.GetRequiredService<PortalStore>();
+
+    private long CreateArea(bool enabled = true) => Store.CreateArea(new Area
+    {
+        Name = "Technik – {subfolder}",
+        Path = _share,
+        Mode = AreaModes.Subfolders,
+        ReadGroups = ["OWUI-KB-Technik"],
+        EditGroups = [Editors],
+        Exclude = ["_Archiv"],
+        Enabled = enabled,
+    }, "test");
+
+    private HttpClient Admin() => _factory.ClientFor("FIRMA\\admin", PortalFactory.Admins);
+
+    private HttpClient Editor() => _factory.ClientFor("FIRMA\\pflege", Editors);
+
+    private HttpClient Stranger() => _factory.ClientFor("FIRMA\\fremd", "FIRMA\\Domänen-Benutzer");
+
+    [Fact]
+    public async Task Without_login_the_portal_asks_for_authentication()
+    {
+        var client = _factory.CreateClient();
+        var res = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Editor_sees_only_own_areas()
+    {
+        var id = CreateArea();
+        var html = await Editor().GetStringAsync("/");
+        Assert.Contains("Technik – {subfolder}", html);
+        Assert.DoesNotContain("Neuer Bereich", html);
+
+        var other = await Stranger().GetStringAsync("/");
+        Assert.DoesNotContain("Technik – {subfolder}", other);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Stranger().GetAsync($"/bereich/{id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Detail_lists_subfolders_with_state()
+    {
+        var id = CreateArea();
+        var html = await Editor().GetStringAsync($"/bereich/{id}");
+        Assert.Contains("Netz", html);
+        Assert.Contains("Server", html);
+        Assert.Contains("vom Admin ausgenommen", html);
+        Assert.DoesNotContain(".versteckt", html);
+    }
+
+    [Fact]
+    public async Task Editor_switches_subfolder_off_and_edits_lists()
+    {
+        var id = CreateArea();
+        var client = Editor();
+        var res = await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Settings",
+        [
+            new("Shown", "Netz"), new("Shown", "Server"), new("Shown", "_Archiv"),
+            new("Enabled", "Netz"),
+            new("IncludeText", "*.pdf\n*.docx, *.PDF"),
+            new("IgnoreText", "Entwurf*\n*.tmp"),
+            new("UseDefaultInclude", "false"),
+            new("UseDefaultIgnore", "false"),
+        ]);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+
+        var a = Store.GetArea(id)!;
+        Assert.Equal(["Server"], a.DisabledSubfolders);
+        Assert.Equal(["*.pdf", "*.docx"], a.Include);
+        Assert.Equal(["Entwurf*", "*.tmp"], a.Ignore);
+        var audit = Store.AuditLog(id, 10);
+        Assert.Contains(audit, e => e.Action == "settings.update" && e.User == "FIRMA\\pflege");
+    }
+
+    [Fact]
+    public async Task Default_lists_are_stored_as_null()
+    {
+        var id = CreateArea();
+        await Forms.PostAsync(Editor(), $"/bereich/{id}", $"/bereich/{id}?handler=Settings",
+        [
+            new("Shown", "Netz"), new("Enabled", "Netz"),
+            new("UseDefaultInclude", "true"), new("IncludeText", "*.pdf"),
+            new("UseDefaultIgnore", "true"),
+        ]);
+        var a = Store.GetArea(id)!;
+        Assert.Null(a.Include);
+        Assert.Null(a.Ignore);
+    }
+
+    [Fact]
+    public async Task Invalid_editor_input_is_rejected()
+    {
+        var id = CreateArea();
+        var res = await Forms.PostAsync(Editor(), $"/bereich/{id}", $"/bereich/{id}?handler=Settings",
+        [
+            new("UseDefaultInclude", "false"), new("IncludeText", ""),
+            new("UseDefaultIgnore", "false"), new("IgnoreText", "*"),
+        ]);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("leere Liste", html);
+        Assert.Contains("würde alle Dateien ausschließen", html);
+        Assert.Null(Store.GetArea(id)!.Include);
+    }
+
+    [Fact]
+    public async Task Allowed_file_types_limit_editors_but_not_admins()
+    {
+        _factory.AllowedFileTypes.AddRange(["*.pdf", "*.docx"]);
+        var id = CreateArea();
+        var fields = new KeyValuePair<string, string>[]
+        {
+            new("UseDefaultInclude", "false"), new("IncludeText", "*.pdf\n*.exe"), new("UseDefaultIgnore", "true"),
+        };
+        var res = await Forms.PostAsync(Editor(), $"/bereich/{id}", $"/bereich/{id}?handler=Settings", fields);
+        Assert.Contains("„*.exe“ ist nicht erlaubt", await res.Content.ReadAsStringAsync());
+
+        res = await Forms.PostAsync(Admin(), $"/bereich/{id}", $"/bereich/{id}?handler=Settings", fields);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Run_now_queues_job_starts_task_and_respects_interval()
+    {
+        var id = CreateArea();
+        var client = Editor();
+        var res = await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.Equal(1, _factory.Tasks.Starts);
+        var job = Assert.Single(Store.Jobs(id, 10));
+        Assert.Equal("queued", job.Status);
+        Assert.Equal("FIRMA\\pflege", job.RequestedBy);
+
+        // Zweiter Klick, während der Auftrag noch wartet
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Single(Store.Jobs(id, 10));
+        Assert.Equal(1, _factory.Tasks.Starts);
+        Assert.Contains("bereits eine Replikation", await client.GetStringAsync($"/bereich/{id}"));
+
+        // Auftrag fertig, aber Mindestabstand noch nicht erreicht
+        using (var conn = Store.Open())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "UPDATE jobs SET status = 'done'";
+            cmd.ExecuteNonQuery();
+        }
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Single(Store.Jobs(id, 10));
+        Assert.Contains("noch keine 10 Minuten", await client.GetStringAsync($"/bereich/{id}"));
+    }
+
+    [Fact]
+    public async Task Run_now_on_disabled_area_is_refused()
+    {
+        var id = CreateArea(enabled: false);
+        await Forms.PostAsync(Editor(), $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Empty(Store.Jobs(id, 10));
+    }
+
+    [Fact]
+    public async Task Failing_task_start_keeps_job_queued()
+    {
+        _factory.Tasks.Fail = true;
+        var id = CreateArea();
+        var client = Editor();
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Equal("queued", Assert.Single(Store.Jobs(id, 10)).Status);
+        Assert.Contains("Zugriff verweigert", await client.GetStringAsync($"/bereich/{id}"));
+    }
+
+    [Fact]
+    public async Task Preview_runs_plan_for_area()
+    {
+        var id = CreateArea();
+        var res = await Forms.PostAsync(Editor(), $"/bereich/{id}", $"/bereich/{id}?handler=Preview", []);
+        Assert.Contains("Plan für Technik – {subfolder}", await res.Content.ReadAsStringAsync());
+        Assert.Equal(["plan --entry Technik – {subfolder}"], _factory.Cli.Calls);
+    }
+
+    [Fact]
+    public async Task Admin_pages_are_for_admins_only()
+    {
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/bereich")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/verlauf")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/protokoll")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Admin().GetAsync("/admin/bereich")).StatusCode);
+    }
+
+    private static KeyValuePair<string, string>[] AreaForm(string path, params (string Key, string Value)[] overrides)
+    {
+        var fields = new Dictionary<string, string>
+        {
+            ["Form.Name"] = "Vertrieb",
+            ["Form.Path"] = path,
+            ["Form.Mode"] = "folder",
+            ["Form.ReadGroups"] = "OWUI-KB-Vertrieb",
+            ["Form.EditGroups"] = "FIRMA\\Vertrieb-Pflege",
+            ["Form.UseDefaultInclude"] = "true",
+            ["Form.UseDefaultIgnore"] = "true",
+            ["Form.Enabled"] = "true",
+            ["Form.MaxFileSize"] = "200mb",
+            ["Form.MaxDeleteRatio"] = "40 %",
+            ["Form.HookBefore"] = "echo vorher",
+            ["Form.Adopt"] = "3f0c-id",
+        };
+        foreach (var (k, v) in overrides)
+        {
+            fields[k] = v;
+        }
+        return fields.ToArray();
+    }
+
+    [Fact]
+    public async Task Admin_creates_and_updates_area()
+    {
+        var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
+        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(path));
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        var a = Assert.Single(Store.ListAreas());
+        Assert.Equal("Vertrieb", a.Name);
+        Assert.Equal(200L * 1024 * 1024, a.MaxFileSize);
+        Assert.Equal(0.4, a.MaxDeleteRatio);
+        Assert.Equal("echo vorher", a.HookBefore);
+        Assert.Equal("3f0c-id", a.AdoptId);
+        Assert.Equal(["FIRMA\\Vertrieb-Pflege"], a.EditGroups);
+
+        res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}",
+            AreaForm(path, ("Form.Name", "Vertrieb – Handbuch"), ("Form.HookBefore", "")));
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        a = Store.GetArea(a.Id)!;
+        Assert.Equal("Vertrieb – Handbuch", a.Name);
+        Assert.Null(a.HookBefore);
+        var audit = Store.AuditLog(a.Id, 10);
+        Assert.Contains(audit, e => e.Action == "area.update" && e.Details!.Contains("hook_before"));
+    }
+
+    [Fact]
+    public async Task Admin_form_validates_like_the_sync()
+    {
+        CreateArea();
+        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(
+            Path.Combine(_share, "Netz"),
+            ("Form.Mode", "subfolders"),
+            ("Form.ReadGroups", ""),
+            ("Form.MaxFileSize", "viel")));
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("Ungültige Größe", html);
+        Assert.Single(Store.ListAreas());
+
+        res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(
+            Path.Combine(_share, "Netz"), ("Form.Adopt", "")));
+        html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("überschneidet sich", html);
+    }
+
+    [Theory]
+    [InlineData("subfolders", "Name", "muss der Name {subfolder} enthalten")]
+    [InlineData("folder", "relativ\\pfad", "UNC-Pfad")]
+    public async Task Admin_form_rejects(string mode, string value, string message)
+    {
+        var path = Path.Combine(_factory.Dir, "share", "X");
+        var overrides = value == "Name"
+            ? new[] { ("Form.Mode", mode), ("Form.Adopt", "") }
+            : new[] { ("Form.Mode", mode), ("Form.Path", value) };
+        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(path, overrides));
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(message), await res.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Admin_deletes_area()
+    {
+        var id = CreateArea();
+        var res = await Forms.PostAsync(Admin(), $"/admin/bereich/{id}", $"/admin/bereich/{id}?handler=Delete", []);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.Empty(Store.ListAreas());
+        Assert.Contains(Store.AuditLog(null, 10), e => e.Action == "area.delete");
+    }
+
+    [Fact]
+    public async Task History_and_collections_from_the_sync_are_shown()
+    {
+        var id = CreateArea();
+        using (var conn = Store.Open())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO runs (id, started_at, finished_at, trigger, exit_code, summary)
+                    VALUES (7, '2026-12-06T02:00:00+00:00', '2026-12-06T02:05:00+00:00', 'scheduled', 0, 'Zusammenfassung XYZ');
+                INSERT INTO run_areas (run_id, area_id, status, added) VALUES (7, $id, 'ok', 3);
+                INSERT INTO collections (path_key, area_id, subfolder, name, kb_id, status, unchanged, last_run_id, updated_at)
+                    VALUES ('x\netz', $id, 'Netz', 'Technik – Netz', 'kb-123', 'ok', 5, 7, '2026-12-06T02:05:00+00:00');
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            cmd.ExecuteNonQuery();
+        }
+        var html = await Editor().GetStringAsync($"/bereich/{id}");
+        Assert.Contains("https://owui.test/workspace/knowledge/kb-123", html);
+        Assert.Contains("nächtlich", html);
+        Assert.Contains("+3", html);
+
+        var run = await Admin().GetStringAsync("/admin/verlauf/7");
+        Assert.Contains("Zusammenfassung XYZ", run);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/verlauf/7")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Wrong_schema_version_shows_clear_error()
+    {
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_factory.Database}"))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version = 2";
+            cmd.ExecuteNonQuery();
+        }
+        var res = await Admin().GetAsync("/");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
+        Assert.Contains("Schema-Version 2", await res.Content.ReadAsStringAsync());
+    }
+}

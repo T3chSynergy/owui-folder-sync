@@ -1,0 +1,36 @@
+@inject AccessService Access
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] – Ordner-Sync für Open WebUI</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+    <header class="top">
+        <a class="brand" asp-page="/Index">Ordner-Sync für Open WebUI</a>
+        <nav>
+            <a asp-page="/Index">Bereiche</a>
+            @if (Access.IsAdmin(User))
+            {
+                <a asp-page="/Admin/Runs">Verlauf</a>
+                <a asp-page="/Admin/Audit">Protokoll</a>
+                <a asp-page="/Admin/Edit">Neuer Bereich</a>
+            }
+        </nav>
+        <span class="user">@AccessService.UserName(User)@(Access.IsAdmin(User) ? " (Admin)" : "")</span>
+    </header>
+    <main>
+        @if (TempData["Message"] is string message)
+        {
+            <p class="flash">@message</p>
+        }
+        @if (TempData["Error"] is string error)
+        {
+            <p class="flash error">@error</p>
+        }
+        @RenderBody()
+    </main>
+</body>
+</html>

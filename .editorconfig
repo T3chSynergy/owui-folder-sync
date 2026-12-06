@@ -21,3 +21,10 @@ charset = utf-8-bom
 
 [*.py]
 indent_size = 4
+
+[*.{cs,cshtml,csproj,slnx}]
+indent_size = 4
+
+[*.cs]
+csharp_new_line_before_open_brace = all
+dotnet_sort_system_directives_first = true

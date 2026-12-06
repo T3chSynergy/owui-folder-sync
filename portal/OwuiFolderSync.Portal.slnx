@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/OwuiFolderSync.Portal/OwuiFolderSync.Portal.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/OwuiFolderSync.Portal.Tests/OwuiFolderSync.Portal.Tests.csproj" />
+  </Folder>
+</Solution>

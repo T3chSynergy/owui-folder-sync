@@ -1,0 +1,40 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Bereiche";
+}
+<h1>Bereiche</h1>
+@if (Model.Rows.Count == 0)
+{
+    <p>Für Sie ist noch kein Bereich freigegeben. Ein Admin ordnet Bereiche Windows-Gruppen zu.</p>
+}
+else
+{
+    <table>
+        <thead>
+            <tr><th>Bereich</th><th>Ordner</th><th>Letzte Replikation</th><th>Sofort-Replikation</th>@if (Model.IsAdmin) { <th></th> }</tr>
+        </thead>
+        <tbody>
+            @foreach (var row in Model.Rows)
+            {
+                <tr class="@(row.Area.Enabled ? "" : "muted")">
+                    <td><a asp-page="/Areas/Detail" asp-route-id="@row.Area.Id">@row.Area.Name</a>@if (!row.Area.Enabled) { <span class="badge">ausgeschaltet</span> }</td>
+                    <td><code>@row.Area.Path</code></td>
+                    <td>
+                        @if (row.LastRun is { } run)
+                        {
+                            <span class="status s-@run.Status">@RunStatuses.Label(run.Status)</span>
+                            <span class="small">@Fmt.Time(run.StartedAt)</span>
+                        }
+                        else
+                        {
+                            <span class="small">noch nicht gelaufen</span>
+                        }
+                    </td>
+                    <td>@if (row.LastJob is { } job) { <span class="status j-@job.Status">@JobStatuses.Label(job.Status)</span> <span class="small">@Fmt.Time(job.RequestedAt)</span> }</td>
+                    @if (Model.IsAdmin) { <td><a asp-page="/Admin/Edit" asp-route-id="@row.Area.Id">Einstellungen</a></td> }
+                </tr>
+            }
+        </tbody>
+    </table>
+}

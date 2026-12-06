@@ -1,0 +1,158 @@
+@page "/bereich/{id:long}"
+@model OwuiFolderSync.Portal.Pages.Areas.DetailModel
+@{
+    ViewData["Title"] = Model.Area.Name;
+    var a = Model.Area;
+}
+<p class="crumbs"><a asp-page="/Index">Bereiche</a> /</p>
+<h1>@a.Name @if (!a.Enabled) { <span class="badge">ausgeschaltet</span> }</h1>
+@if (!string.IsNullOrEmpty(a.Description)) { <p>@a.Description</p> }
+
+<dl class="facts">
+    <dt>Eingebundener Ordner</dt><dd><code>@a.Path</code></dd>
+    <dt>Modus</dt><dd>@(a.IsSubfolders ? "Jeder Unterordner wird eine eigene Wissenssammlung" : "Der Ordner wird eine Wissenssammlung")</dd>
+    <dt>Lesegruppen in Open WebUI</dt><dd>@string.Join(", ", a.ReadGroups)</dd>
+    @if (Model.IsAdmin) { <dt>Bearbeiter (Windows-Gruppen)</dt><dd>@string.Join(", ", a.EditGroups) · <a asp-page="/Admin/Edit" asp-route-id="@a.Id">Einstellungen des Bereichs</a></dd> }
+</dl>
+
+<section>
+    <h2>Replikation</h2>
+    <form method="post" asp-page-handler="Run" class="inline">
+        <button type="submit" @(a.Enabled ? "" : "disabled")>Jetzt replizieren</button>
+    </form>
+    @if (Model.PreviewAvailable)
+    {
+        <form method="post" asp-page-handler="Preview" class="inline">
+            <button type="submit" class="secondary">Vorschau: was würde sich ändern?</button>
+        </form>
+    }
+    @if (Model.Jobs.FirstOrDefault() is { } job)
+    {
+        <p>Letzte Sofort-Replikation: <span class="status j-@job.Status">@JobStatuses.Label(job.Status)</span>,
+            angefordert @Fmt.Time(job.RequestedAt) von @job.RequestedBy
+            @if (job.Message is not null) { <br /><span class="small">@job.Message</span> }</p>
+    }
+    @if (Model.PreviewOutput is not null)
+    {
+        <h3>Vorschau</h3>
+        <pre>@Model.PreviewOutput</pre>
+    }
+</section>
+
+<form method="post" asp-page-handler="Settings">
+<section>
+    <h2>Unterordner</h2>
+    @if (Model.Subfolders.Error is not null) { <p class="flash error">@Model.Subfolders.Error</p> }
+    <p class="small">
+        @(a.IsSubfolders
+            ? "Jeder eingeschaltete Unterordner wird eine eigene Wissenssammlung. Ausgeschaltete Sammlungen werden nicht gelöscht, sondern als „verwaist“ markiert."
+            : "Ausgeschaltete Unterordner werden aus der Wissenssammlung herausgenommen.")
+    </p>
+    @if (Model.Subfolders.Items.Count == 0 && Model.Subfolders.Error is null)
+    {
+        <p>Keine Unterordner gefunden.</p>
+    }
+    else
+    {
+        <table>
+            <thead><tr><th>Ein</th><th>Unterordner</th>@if (a.IsSubfolders) { <th>Wissenssammlung</th><th>Letzter Stand</th> }</tr></thead>
+            <tbody>
+            @foreach (var s in Model.Subfolders.Items)
+            {
+                var c = a.IsSubfolders ? Model.CollectionFor(s.Name) : null;
+                <tr class="@(s.State == SubfolderState.On ? "" : "muted")">
+                    <td>
+                        <input type="hidden" name="Shown" value="@s.Name" />
+                        @if (s.State == SubfolderState.Excluded)
+                        {
+                            <span title="Vom Admin ausgenommen">–</span>
+                        }
+                        else
+                        {
+                            <input type="checkbox" name="Enabled" value="@s.Name" checked="@(s.State == SubfolderState.On)" aria-label="@s.Name einschalten" />
+                        }
+                    </td>
+                    <td>@s.Name
+                        @if (s.State == SubfolderState.Excluded) { <span class="badge">vom Admin ausgenommen</span> }
+                        @if (!s.Exists) { <span class="badge">nicht mehr vorhanden</span> }
+                    </td>
+                    @if (a.IsSubfolders)
+                    {
+                        <td>@if (c is not null) { if (Model.CollectionLink(c) is { } link) { <a href="@link" target="_blank" rel="noopener">@c.Name</a> } else { @c.Name } }</td>
+                        <td>@if (c is not null) { <span class="status s-@c.Status">@RunStatuses.Label(c.Status)</span> <span class="small">@c.Unchanged + @c.Added neu, @c.Modified geändert, @c.Deleted entfernt</span> }</td>
+                    }
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+    @if (!a.IsSubfolders && Model.Collections.FirstOrDefault() is { } single)
+    {
+        <p>Wissenssammlung:
+            @if (Model.CollectionLink(single) is { } link) { <a href="@link" target="_blank" rel="noopener">@single.Name</a> } else { @single.Name }
+            · <span class="status s-@single.Status">@RunStatuses.Label(single.Status)</span></p>
+    }
+</section>
+
+<section>
+    <h2>Dateien</h2>
+    <div class="cols">
+        <div>
+            <label for="IncludeText"><strong>Dateitypen</strong> (Positivliste, ein Muster je Zeile, z. B. <code>*.pdf</code>)</label>
+            <label class="check"><input type="checkbox" asp-for="UseDefaultInclude" /> Vorgabe des Servers verwenden</label>
+            <textarea asp-for="IncludeText" rows="8"></textarea>
+            @if (Model.AllowedFileTypes.Count > 0) { <p class="small">Erlaubt: @string.Join(", ", Model.AllowedFileTypes)</p> }
+            @foreach (var e in Model.Errors.GetValueOrDefault("Include") ?? []) { <p class="field-error">@e</p> }
+        </div>
+        <div>
+            <label for="IgnoreText"><strong>Ausschlussliste</strong> für Ordner- und Dateinamen (ein Muster je Zeile, z. B. <code>_Archiv</code>, <code>Entwurf*</code>, <code>*.tmp</code>)</label>
+            <label class="check"><input type="checkbox" asp-for="UseDefaultIgnore" /> Vorgabe des Servers verwenden</label>
+            <textarea asp-for="IgnoreText" rows="8"></textarea>
+            <p class="small">Ohne „/“ gilt ein Muster für jeden Ordner- und Dateinamen, mit „/“ für einen Pfad im Ordner (z. B. <code>Handbuch/alt</code>).</p>
+            @foreach (var e in Model.Errors.GetValueOrDefault("Ignore") ?? []) { <p class="field-error">@e</p> }
+        </div>
+    </div>
+    @foreach (var e in Model.Errors.GetValueOrDefault("DisabledSubfolders") ?? []) { <p class="field-error">@e</p> }
+    <button type="submit">Speichern</button>
+</section>
+</form>
+
+<section>
+    <h2>Verlauf</h2>
+    @if (Model.History.Count == 0) { <p>Noch keine Replikation.</p> }
+    else
+    {
+        <table>
+            <thead><tr><th>Zeit</th><th>Auslöser</th><th>Ergebnis</th><th>Dateien</th><th>Hinweis</th></tr></thead>
+            <tbody>
+            @foreach (var h in Model.History)
+            {
+                <tr>
+                    <td>@Fmt.Time(h.StartedAt)</td>
+                    <td>@RunStatuses.Trigger(h.Trigger)</td>
+                    <td><span class="status s-@h.Status">@RunStatuses.Label(h.Status)</span></td>
+                    <td>+@h.Added ~@h.Modified −@h.Deleted</td>
+                    <td class="small">@h.Message @if (Model.IsAdmin) { <a asp-page="/Admin/Run" asp-route-id="@h.RunId">Details</a> }</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+</section>
+
+<section>
+    <h2>Änderungen</h2>
+    @if (Model.Audit.Count == 0) { <p>Noch keine Änderungen.</p> }
+    else
+    {
+        <table>
+            <thead><tr><th>Zeit</th><th>Wer</th><th>Was</th><th>Details</th></tr></thead>
+            <tbody>
+            @foreach (var e in Model.Audit)
+            {
+                <tr><td>@Fmt.Time(e.At)</td><td>@e.User</td><td>@AuditLabels.Label(e.Action)</td><td><code class="small">@e.Details</code></td></tr>
+            }
+            </tbody>
+        </table>
+    }
+</section>
