@@ -57,13 +57,18 @@ public static class JobStatuses
 {
     public const string Queued = "queued";
     public const string Running = "running";
+    public const string Cancelling = "cancelling";
+    public const string Cancelled = "cancelled";
+    public const string Aborted = "aborted";
 
-    public static bool IsActive(string status) => status is Queued or Running;
+    public static bool IsActive(string status) => status is Queued or Running or Cancelling;
 
     public static string Label(string status) => status switch
     {
         "queued" => "wartet",
         "running" => "läuft",
+        "cancelling" => "wird abgebrochen",
+        "cancelled" => "abgebrochen (im Portal)",
         "done" => "fertig",
         "warnings" => "fertig mit Warnungen",
         "failed" => "fehlgeschlagen",
@@ -88,23 +93,64 @@ public static class RunStatuses
 
     public static string Trigger(string trigger) => trigger switch
     {
-        "scheduled" => "nächtlich",
+        "scheduled" => "Zeitplan",
         "manual" => "Sofort-Replikation",
         "cli" => "von Hand (Server)",
         _ => trigger,
     };
 }
 
+public static class JobTriggers
+{
+    public const string Manual = "manual";
+    public const string Scheduled = "scheduled";
+}
+
+/// <summary>Auftrag; AreaId null = Gesamtlauf.</summary>
 public sealed record Job(
     long Id,
-    long AreaId,
+    long? AreaId,
+    string? AreaName,
+    string Trigger,
+    long? ScheduleId,
     string RequestedBy,
     string RequestedAt,
     string Status,
     string? StartedAt,
     string? FinishedAt,
     long? RunId,
-    string? Message);
+    string? Message,
+    int? Pid,
+    string? CancelRequestedAt,
+    string? CancelRequestedBy)
+{
+    public bool IsFullRun => AreaId is null;
+    public string Target => AreaId is null ? "Gesamtlauf" : AreaName ?? $"Bereich {AreaId}";
+}
+
+/// <summary>Zeitplan; AreaId null = Gesamtlauf.</summary>
+public sealed class Schedule
+{
+    public long Id { get; set; }
+    public long? AreaId { get; set; }
+    public string? AreaName { get; set; }
+
+    /// <summary>Ortszeit des Servers, "HH:mm".</summary>
+    public string Time { get; set; } = "06:00";
+
+    /// <summary>Bitmaske Mo = 1 … So = 64.</summary>
+    public int Weekdays { get; set; } = Services.Schedules.AllDays;
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Zuletzt ausgelöster Termin (Ortszeit, "yyyy-MM-ddTHH:mm").</summary>
+    public string? LastSlot { get; set; }
+    public string CreatedAt { get; set; } = "";
+    public string UpdatedAt { get; set; } = "";
+    public string? UpdatedBy { get; set; }
+
+    public bool IsFullRun => AreaId is null;
+    public string Target => AreaId is null ? "Gesamtlauf" : AreaName ?? $"Bereich {AreaId}";
+}
 
 public sealed record Run(
     long Id,

@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS schedules (
 
 -- Aufträge: area_id NULL = Gesamtlauf. trigger: manual (Klick im Portal) oder scheduled.
 -- status: queued, running, cancelling (Abbruch angefordert), dann done, warnings, failed,
--- blocked, aborted oder cancelled. pid: Prozess des Syncs, der den Auftrag ausführt.
+-- blocked, aborted oder cancelled. pid: Prozess des Syncs, der den Auftrag ausführt
+-- (zum harten Beenden, wenn ein Abbruch nicht rechtzeitig greift).
 CREATE TABLE IF NOT EXISTS jobs (
     id            INTEGER PRIMARY KEY,
     area_id       INTEGER REFERENCES areas(id) ON DELETE CASCADE,
@@ -79,7 +80,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     finished_at   TEXT,
     run_id        INTEGER REFERENCES runs(id) ON DELETE SET NULL,
     message       TEXT,
-    pid           INTEGER
+    pid           INTEGER,
+    cancel_requested_at  TEXT,
+    cancel_requested_by  TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
 

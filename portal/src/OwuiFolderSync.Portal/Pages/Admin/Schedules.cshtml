@@ -1,0 +1,106 @@
+@page "/admin/zeitplaene"
+@model OwuiFolderSync.Portal.Pages.Admin.SchedulesModel
+@{
+    ViewData["Title"] = "Zeitpläne";
+}
+<h1>Zeitpläne und Aufträge</h1>
+
+<section>
+    <h2>Zeitsteuerung</h2>
+    @if (!Model.SchedulerEnabled)
+    {
+        <p class="flash error">Die Zeitsteuerung ist in diesem Portal ausgeschaltet (<code>Portal:SchedulerEnabled</code>). Zeitpläne und Aufträge werden nicht ausgeführt.</p>
+    }
+    else if (Model.Heartbeat is null)
+    {
+        <p class="flash error">Die Zeitsteuerung hat sich noch nie gemeldet.</p>
+    }
+    else
+    {
+        <p>Letztes Lebenszeichen: <span class="status @(Model.HeartbeatStale ? "s-failed" : "s-ok")">@Fmt.Time(Model.Heartbeat)</span>
+            @if (Model.HeartbeatStale) { <span class="small">Die Zeitsteuerung meldet sich nicht. Läuft der App-Pool?</span> }</p>
+    }
+    <form method="post" asp-page-handler="RunAll" class="inline">
+        <button type="submit">Gesamtlauf jetzt starten</button>
+    </form>
+    <p class="small">Der Gesamtlauf synchronisiert alle Einträge aus <code>config.yaml</code> und alle eingeschalteten Bereiche und markiert danach nicht mehr vorhandene Sammlungen als „verwaist“.</p>
+</section>
+
+<section>
+    <h2>Warteschlange</h2>
+    @if (Model.Active.Count == 0) { <p>Kein Auftrag wartet oder läuft.</p> }
+    else
+    {
+        <table>
+            <thead><tr><th>Ziel</th><th>Auslöser</th><th>Angefordert</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var j in Model.Active)
+            {
+                <tr>
+                    <td>@j.Target</td>
+                    <td>@RunStatuses.Trigger(j.Trigger) <span class="small">@j.RequestedBy</span></td>
+                    <td>@Fmt.Time(j.RequestedAt)</td>
+                    <td><span class="status j-@j.Status">@JobStatuses.Label(j.Status)</span>
+                        @if (j.StartedAt is not null) { <span class="small">seit @Fmt.Time(j.StartedAt)</span> }
+                        @if (j.CancelRequestedBy is not null) { <br /><span class="small">Abbruch von @j.CancelRequestedBy um @Fmt.Time(j.CancelRequestedAt)</span> }</td>
+                    <td>@if (j.Status is JobStatuses.Queued or JobStatuses.Running)
+                        {
+                            <form method="post" asp-page-handler="Cancel" asp-route-jobId="@j.Id" class="inline"><button type="submit" class="secondary">Abbrechen</button></form>
+                        }</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <p class="small">Ein laufender Auftrag endet nach der Wissenssammlung, die gerade bearbeitet wird. Reagiert er nicht, beendet das Portal den Prozess nach einigen Minuten hart.</p>
+    }
+</section>
+
+<section>
+    <h2>Zeitpläne</h2>
+    <p><a asp-page="/Admin/Schedule">Neuer Zeitplan</a></p>
+    @if (Model.Items.Count == 0) { <p>Noch kein Zeitplan. Ohne Zeitplan läuft nur, was von Hand angestoßen wird.</p> }
+    else
+    {
+        <table>
+            <thead><tr><th>Ziel</th><th>Wann</th><th>Nächster Termin</th><th>Zuletzt ausgelöst</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var s in Model.Items)
+            {
+                <tr class="@(s.Enabled ? "" : "muted")">
+                    <td>@if (s.IsFullRun) { <strong>Gesamtlauf</strong> } else { <a asp-page="/Areas/Detail" asp-route-id="@s.AreaId">@s.Target</a> }
+                        @if (!s.Enabled) { <span class="badge">aus</span> }</td>
+                    <td>@Schedules.DescribeDays(s.Weekdays) um @s.Time Uhr</td>
+                    <td>@Model.NextRun(s)</td>
+                    <td>@Model.LastRun(s)</td>
+                    <td><a asp-page="/Admin/Schedule" asp-route-id="@s.Id">Ändern</a></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+        <p class="small">Zeiten sind Ortszeit des Servers. War das Portal zu einem Termin nicht aktiv, wird der Termin nachgeholt, wenn er höchstens @Model.CatchUpHours Stunden zurückliegt.</p>
+    }
+</section>
+
+<section>
+    <h2>Letzte Aufträge</h2>
+    @if (Model.Recent.Count == 0) { <p>Noch keine Aufträge.</p> }
+    else
+    {
+        <table>
+            <thead><tr><th>Ziel</th><th>Auslöser</th><th>Angefordert</th><th>Ende</th><th>Status</th><th>Hinweis</th></tr></thead>
+            <tbody>
+            @foreach (var j in Model.Recent)
+            {
+                <tr>
+                    <td>@j.Target</td>
+                    <td>@RunStatuses.Trigger(j.Trigger) <span class="small">@j.RequestedBy</span></td>
+                    <td>@Fmt.Time(j.RequestedAt)</td>
+                    <td>@Fmt.Time(j.FinishedAt)</td>
+                    <td><span class="status j-@j.Status">@JobStatuses.Label(j.Status)</span></td>
+                    <td class="small">@j.Message @if (j.RunId is not null) { <a asp-page="/Admin/Run" asp-route-id="@j.RunId">Lauf</a> }</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+</section>

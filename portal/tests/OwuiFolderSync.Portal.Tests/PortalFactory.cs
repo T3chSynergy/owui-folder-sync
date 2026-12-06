@@ -25,7 +25,8 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
 
     public string Dir { get; } = Path.Combine(Path.GetTempPath(), "owui-portal-tests", Guid.NewGuid().ToString("N"));
     public string Database => Path.Combine(Dir, "portal.db");
-    public FakeTaskStarter Tasks { get; } = new();
+    public FakeLauncher Launcher { get; } = new();
+    public ManualTime Time { get; } = new();
     public FakeSyncCli Cli { get; } = new();
     public List<string> AllowedFileTypes { get; } = [];
 
@@ -35,7 +36,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
         using var conn = new SqliteConnection($"Data Source={Database}");
         conn.Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = File.ReadAllText(SchemaFile()) + "\nPRAGMA user_version = 1;";
+        cmd.CommandText = File.ReadAllText(SchemaFile()) + "\nPRAGMA user_version = 2;";
         cmd.ExecuteNonQuery();
     }
 
@@ -63,6 +64,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
                 o.OpenWebUiUrl = "https://owui.test";
                 o.MinMinutesBetweenRuns = 10;
                 o.AllowedFileTypes = AllowedFileTypes;
+                o.SchedulerEnabled = false;
             });
             services.AddAuthentication(o =>
                 {
@@ -71,8 +73,10 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
                     o.DefaultChallengeScheme = TestAuth.SchemeName;
                 })
                 .AddScheme<AuthenticationSchemeOptions, TestAuth>(TestAuth.SchemeName, _ => { });
-            services.RemoveAll<ITaskStarter>();
-            services.AddSingleton<ITaskStarter>(Tasks);
+            services.RemoveAll<ISyncLauncher>();
+            services.AddSingleton<ISyncLauncher>(Launcher);
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(Time);
             services.RemoveAll<ISyncCli>();
             services.AddSingleton<ISyncCli>(Cli);
         });
@@ -115,16 +119,55 @@ public sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILo
     }
 }
 
-public sealed class FakeTaskStarter : ITaskStarter
+public sealed class FakeLauncher : ISyncLauncher
 {
+    private int _nextPid = 4000;
+
     public int Starts { get; private set; }
     public bool Fail { get; set; }
 
-    public Task<CommandResult> StartAsync(CancellationToken ct)
+    /// <summary>Prozesse, die "laufen".</summary>
+    public HashSet<int> Alive { get; } = [];
+    public List<int> Killed { get; } = [];
+
+    /// <summary>Lässt sich ein Prozess beenden?</summary>
+    public bool KillWorks { get; set; } = true;
+
+    public LaunchResult Start()
     {
         Starts++;
-        return Task.FromResult(new CommandResult(!Fail, Fail ? 1 : 0, Fail ? "Zugriff verweigert" : "OK"));
+        if (Fail)
+        {
+            return new LaunchResult(false, 0, "Zugriff verweigert");
+        }
+        var pid = _nextPid++;
+        Alive.Add(pid);
+        return new LaunchResult(true, pid, $"Prozess {pid}");
     }
+
+    public bool IsAlive(int pid) => Alive.Contains(pid);
+
+    public bool Kill(int pid)
+    {
+        if (!KillWorks || !Alive.Remove(pid))
+        {
+            return false;
+        }
+        Killed.Add(pid);
+        return true;
+    }
+}
+
+/// <summary>Uhr zum Vorstellen; Ortszeit = UTC.</summary>
+public sealed class ManualTime : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+
+    public override DateTimeOffset GetUtcNow() => Now;
+
+    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+    public void Advance(TimeSpan by) => Now += by;
 }
 
 public sealed class FakeSyncCli : ISyncCli

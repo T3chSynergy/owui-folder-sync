@@ -1,14 +1,15 @@
 """Wächter für die Zeitsteuerung im Portal (``portal check-scheduler``).
 
 Die Zeitpläne führt das Portal im IIS aus: Es legt fällige Aufträge an und
-startet die Aufgabe „Sofort“. Steht das Portal (App-Pool gestoppt, Absturz,
-falsches Kennwort), fiele der tägliche Lauf unbemerkt aus. Deshalb ruft eine
-eigene geplante Aufgabe stündlich diesen Wächter auf. Er meldet (Ereignis 2010):
+startet den Sync als eigenen Prozess. Steht das Portal (App-Pool gestoppt,
+Absturz, falsches Kennwort), fiele der tägliche Lauf unbemerkt aus. Deshalb kann
+eine eigene geplante Aufgabe stündlich diesen Wächter aufrufen. Er meldet
+(Ereignis 2010):
 
 - das Lebenszeichen der Zeitsteuerung ist älter als ``max_age`` Minuten, obwohl
   Zeitpläne eingeschaltet sind,
-- ein Auftrag wartet länger als ``max_wait`` Minuten (die Aufgabe „Sofort“
-  startet nicht).
+- ein Auftrag wartet länger als ``max_wait`` Minuten (das Portal startet den
+  Sync nicht).
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def check_scheduler(
     if state.oldest_queued and current - state.oldest_queued > timedelta(minutes=max_wait):
         since = state.oldest_queued.astimezone().strftime("%d.%m.%Y %H:%M")
         problems.append(
-            f"Ein Auftrag wartet seit {since}; die Aufgabe 'Sofort' startet offenbar nicht."
+            f"Ein Auftrag wartet seit {since}; das Portal startet den Sync offenbar nicht."
         )
     for problem in problems:
         alerter.send(Alert(Severity.ERROR, EventId.SCHEDULER_PROBLEM, problem))

@@ -17,9 +17,6 @@ public sealed class PortalOptions
     /// <summary>Adresse von Open WebUI, für Links auf die Wissenssammlungen.</summary>
     public string? OpenWebUiUrl { get; set; }
 
-    /// <summary>Geplante Aufgabe für Sofort-Replikationen (Pfad und Name in der Aufgabenplanung).</summary>
-    public string ImmediateTask { get; set; } = @"\owui-folder-sync\Sofort";
-
     /// <summary>Mindestabstand zwischen zwei Sofort-Replikationen eines Bereichs.</summary>
     public int MinMinutesBetweenRuns { get; set; } = 10;
 
@@ -33,4 +30,22 @@ public sealed class PortalOptions
     public string? SyncConfig { get; set; }
 
     public int PreviewTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>Ordner für letzter-queued.txt (leer = "logs" neben config.yaml).</summary>
+    public string? LogDirectory { get; set; }
+
+    /// <summary>Zeitsteuerung und Ausführung im Hintergrund (in den Tests aus).</summary>
+    public bool SchedulerEnabled { get; set; } = true;
+
+    /// <summary>So oft prüft die Zeitsteuerung Zeitpläne und Warteschlange.</summary>
+    public int SchedulerIntervalSeconds { get; set; } = 20;
+
+    /// <summary>Verpasste Termine (Portal war aus) werden nachgeholt, wenn sie höchstens so alt sind.</summary>
+    public int CatchUpHours { get; set; } = 12;
+
+    /// <summary>Greift ein Abbruch nicht so lange (laufende Sammlung), wird der Prozess hart beendet.</summary>
+    public int HardCancelMinutes { get; set; } = 10;
+
+    /// <summary>So lange wartet ein gestarteter Sync auf einen anderen, noch laufenden Lauf.</summary>
+    public int WaitForLockMinutes { get; set; } = 60;
 }

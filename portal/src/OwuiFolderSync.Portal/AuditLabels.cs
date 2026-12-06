@@ -13,6 +13,10 @@ public static class AuditLabels
         "area.delete" => "Bereich gelöscht",
         "settings.update" => "Einstellungen geändert",
         "job.request" => "Sofort-Replikation angefordert",
+        "job.cancel" => "Abbruch angefordert",
+        "schedule.create" => "Zeitplan angelegt",
+        "schedule.update" => "Zeitplan geändert",
+        "schedule.delete" => "Zeitplan gelöscht",
         _ => action,
     };
 
@@ -36,6 +40,10 @@ public static class AuditLabels
         ["hook_after"] = "Befehl danach",
         ["hook_timeout"] = "Zeitlimit Befehle",
         ["enabled"] = "Eingeschaltet",
+        ["target"] = "Ziel",
+        ["time"] = "Uhrzeit",
+        ["weekdays"] = "Wochentage",
+        ["status"] = "Status",
     };
 
     /// <summary>Gespeicherte Details (JSON) als lesbare Zeilen „Feld: Wert“ bzw. „Feld: alt → neu“.</summary>

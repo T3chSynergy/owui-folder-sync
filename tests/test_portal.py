@@ -532,7 +532,7 @@ def test_ensure_schedule_and_watchdog(env: Env) -> None:
         )
     code, problems = check_scheduler(config, alerts, now=now)
     assert code == ExitCode.PARTIAL_FAILURE
-    assert "Sofort" in problems[0]
+    assert "startet den Sync" in problems[0]
 
 
 # --------------------------------------------------------------------------- #

@@ -34,6 +34,14 @@ public sealed class PortalTests : IDisposable
         Enabled = enabled,
     }, "test");
 
+    private void Sql(string sql)
+    {
+        using var conn = Store.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
     private HttpClient Admin() => _factory.ClientFor("FIRMA\\admin", PortalFactory.Admins);
 
     private HttpClient Editor() => _factory.ClientFor("FIRMA\\pflege", Editors);
@@ -144,33 +152,34 @@ public sealed class PortalTests : IDisposable
     }
 
     [Fact]
-    public async Task Run_now_queues_job_starts_task_and_respects_interval()
+    public async Task Run_now_queues_job_and_respects_interval()
     {
         var id = CreateArea();
         var client = Editor();
         var res = await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
         Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
-        Assert.Equal(1, _factory.Tasks.Starts);
         var job = Assert.Single(Store.Jobs(id, 10));
         Assert.Equal("queued", job.Status);
+        Assert.Equal("manual", job.Trigger);
         Assert.Equal("FIRMA\\pflege", job.RequestedBy);
 
         // Zweiter Klick, während der Auftrag noch wartet
         await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
         Assert.Single(Store.Jobs(id, 10));
-        Assert.Equal(1, _factory.Tasks.Starts);
         Assert.Contains("bereits eine Replikation", await client.GetStringAsync($"/bereich/{id}"));
 
         // Auftrag fertig, aber Mindestabstand noch nicht erreicht
-        using (var conn = Store.Open())
-        using (var cmd = conn.CreateCommand())
-        {
-            cmd.CommandText = "UPDATE jobs SET status = 'done'";
-            cmd.ExecuteNonQuery();
-        }
+        Sql("UPDATE jobs SET status = 'done'");
         await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
         Assert.Single(Store.Jobs(id, 10));
         Assert.Contains("noch keine 10 Minuten", await client.GetStringAsync($"/bereich/{id}"));
+
+        // Ein Lauf aus einem Zeitplan zählt nicht für den Mindestabstand
+        _factory.Time.Advance(TimeSpan.FromMinutes(11));
+        Sql("INSERT INTO jobs (area_id, trigger, requested_by, requested_at, status) " +
+            $"VALUES ({id}, 'scheduled', 'Zeitplan', '{_factory.Time.Now:O}', 'done')");
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Equal(3, Store.Jobs(id, 10).Count);
     }
 
     [Fact]
@@ -179,17 +188,6 @@ public sealed class PortalTests : IDisposable
         var id = CreateArea(enabled: false);
         await Forms.PostAsync(Editor(), $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
         Assert.Empty(Store.Jobs(id, 10));
-    }
-
-    [Fact]
-    public async Task Failing_task_start_keeps_job_queued()
-    {
-        _factory.Tasks.Fail = true;
-        var id = CreateArea();
-        var client = Editor();
-        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
-        Assert.Equal("queued", Assert.Single(Store.Jobs(id, 10)).Status);
-        Assert.Contains("Zugriff verweigert", await client.GetStringAsync($"/bereich/{id}"));
     }
 
     [Fact]
@@ -207,6 +205,8 @@ public sealed class PortalTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/bereich")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/verlauf")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/protokoll")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/zeitplaene")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/zeitplan")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Admin().GetAsync("/admin/bereich")).StatusCode);
     }
 
@@ -320,7 +320,7 @@ public sealed class PortalTests : IDisposable
         }
         var html = await Editor().GetStringAsync($"/bereich/{id}");
         Assert.Contains("https://owui.test/workspace/knowledge/kb-123", html);
-        Assert.Contains("nächtlich", html);
+        Assert.Contains("Zeitplan", html);
         Assert.Contains("+3", html);
 
         var run = await Admin().GetStringAsync("/admin/verlauf/7");
@@ -335,11 +335,11 @@ public sealed class PortalTests : IDisposable
         {
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "PRAGMA user_version = 2";
+            cmd.CommandText = "PRAGMA user_version = 1";
             cmd.ExecuteNonQuery();
         }
         var res = await Admin().GetAsync("/");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
-        Assert.Contains("Schema-Version 2", await res.Content.ReadAsStringAsync());
+        Assert.Contains("Schema-Version 1", await res.Content.ReadAsStringAsync());
     }
 }
