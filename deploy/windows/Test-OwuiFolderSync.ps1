@@ -191,6 +191,9 @@ else {
 }
 
 # Geplante Aufgaben -----------------------------------------------------------
+# Mit Portal startet dessen Zeitsteuerung die Läufe; die tägliche Aufgabe ist dann aus.
+$portalConfigured = (Test-Path -LiteralPath $configFile) -and
+    (Select-String -LiteralPath $configFile -Pattern '^portal:' -Quiet)
 foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     $task = Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $name -ErrorAction SilentlyContinue
     if (-not $task) {
@@ -215,7 +218,10 @@ foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     }
     $status = 'OK'
     if (-not $sameUser) { $status = 'FEHLER'; $detail += ' (falsches Konto)' }
-    elseif ($name -eq $defaults.RunTaskName -and $task.State -eq 'Disabled') { $status = 'WARNUNG'; $detail += ' (vor Inbetriebnahme mit -EnableTask einschalten)' }
+    elseif ($name -eq $defaults.RunTaskName -and $task.State -eq 'Disabled') {
+        if ($portalConfigured) { $detail += ' (die täglichen Läufe startet die Zeitsteuerung im Portal)' }
+        else { $status = 'WARNUNG'; $detail += ' (vor Inbetriebnahme mit -EnableTask einschalten)' }
+    }
     Add-Result -Check "Aufgabe $name" -Status $status -Detail $detail
 }
 

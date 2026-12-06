@@ -492,7 +492,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           # IIS zuerst, sonst trägt das Hosting Bundle das ASP.NET Core Module nicht ein
-          Install-WindowsFeature Web-Server, Web-Windows-Auth, Web-Scripting-Tools, Web-Mgmt-Console | Format-Table
+          Install-WindowsFeature Web-Server, Web-Windows-Auth, Web-AppInit, Web-Scripting-Tools, Web-Mgmt-Console | Format-Table
           $meta = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
           $file = $meta.releases[0].'aspnetcore-runtime'.files | Where-Object name -eq 'dotnet-hosting-win.exe'
           $exe = Join-Path $env:RUNNER_TEMP 'dotnet-hosting-win.exe'
@@ -523,19 +523,29 @@ jobs:
             -HostName localhost -Port 8099 -AllowHttp -AdminGroups 'BUILTIN\Administrators' `
             -DefaultDomain $env:COMPUTERNAME -AllowedFileTypes '*.md', '*.txt', '*.pdf'
 
-          # Sofort-Aufgabe: Dienstkonto darf sie starten (Freigabe in der Aufgaben-DACL)
-          $account = New-Object Security.Principal.NTAccount $env:SVC_USER
-          $sid = $account.Translate([Security.Principal.SecurityIdentifier]).Value
-          $svc = New-Object -ComObject Schedule.Service
-          $svc.Connect()
-          $sddl = $svc.GetFolder('\owui-folder-sync').GetTask('Sofort').GetSecurityDescriptor(4)
-          Write-Host $sddl
-          if ($sddl -notmatch [regex]::Escape(";$sid)")) { throw 'Dienstkonto fehlt in der DACL der Aufgabe Sofort.' }
-          Import-Module WebAdministration
-          $pool = Get-ItemProperty 'IIS:\AppPools\owui-folder-sync-portal' -Name processModel
-          if ($pool.userName -notmatch "$env:SVC_USER$") { throw "App-Pool laeuft als $($pool.userName)" }
+          # Aufgaben: "Sofort" gibt es nicht mehr, der Waechter laeuft stuendlich
+          if (Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Sofort' -ErrorAction SilentlyContinue) {
+            throw 'Aufgabe Sofort ist noch vorhanden.'
+          }
+          $watch = Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Ueberwachung'
+          Write-Host "Ueberwachung: $($watch.State), alle $($watch.Triggers[0].Repetition.Interval)"
 
-      - name: Portal - Anmeldung, Bereich anlegen, Sofort-Replikation, Verlauf
+          # App-Pool: Dienstkonto und Dauerbetrieb
+          Import-Module WebAdministration
+          $poolPath = 'IIS:\AppPools\owui-folder-sync-portal'
+          $pool = Get-ItemProperty $poolPath -Name processModel
+          if ($pool.userName -notmatch "$env:SVC_USER$") { throw "App-Pool laeuft als $($pool.userName)" }
+          $poolItem = Get-Item $poolPath
+          $mode = $poolItem.startMode
+          $idle = $poolItem.processModel.idleTimeout
+          $recycle = $poolItem.recycling.periodicRestart.time
+          $preload = (Get-Item 'IIS:\Sites\owui-folder-sync').applicationDefaults.preloadEnabled
+          Write-Host "startMode=$mode idleTimeout=$idle periodicRestart=$recycle preloadEnabled=$preload"
+          if ("$mode" -ne 'AlwaysRunning' -or $idle -ne [TimeSpan]::Zero -or $recycle -ne [TimeSpan]::Zero -or "$preload" -ne 'True') {
+            throw 'App-Pool ist nicht fuer den Dauerbetrieb eingestellt.'
+          }
+
+      - name: Portal - Anmeldung, Bereich anlegen, Sofort-Replikation, Zeitsteuerung, Verlauf
         run: |
           $ErrorActionPreference = 'Stop'
           $base = $env:PORTAL_URL
@@ -553,10 +563,22 @@ jobs:
               -WebSession $script:web
           }
           function Invoke-Sql([string] $Sql) {
-            # Eine Zeile je Datensatz, Spalten mit | getrennt
+            # Eine Zeile je Datensatz, Spalten mit | getrennt; Aenderungen werden gespeichert
             $code = 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); ' +
-              '[print(chr(124).join(str() if v is None else str(v) for v in r)) for r in c.execute(sys.argv[2])]'
+              '[print(chr(124).join(str() if v is None else str(v) for v in r)) for r in c.execute(sys.argv[2])]; c.commit()'
             @(& $python -c $code $db $Sql)
+          }
+          function Wait-PortalJob([string[]] $Until, [int] $Minutes = 5) {
+            # Wartet, bis der letzte Auftrag einen der Status erreicht; gibt status|run_id|message|pid zurueck
+            $deadline = (Get-Date).AddMinutes($Minutes)
+            do {
+              Start-Sleep -Seconds 2
+              $job = (Invoke-Sql 'SELECT status, run_id, message, pid FROM jobs ORDER BY id DESC LIMIT 1' |
+                Select-Object -First 1).Split('|')
+              Write-Host "Auftrag: $($job -join ' | ')"
+            } while ($job[0] -notin $Until -and (Get-Date) -lt $deadline)
+            if ($job[0] -notin $Until) { throw "Auftrag steht nach $Minutes Minuten auf '$($job[0])'" }
+            return , $job
           }
           $script:web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 
@@ -585,16 +607,17 @@ jobs:
           $detail = Get-Page "/bereich/$id"
           if ($detail.Content -notmatch 'Projekte') { throw 'Bereichsseite unvollstaendig.' }
 
-          # Sofort-Replikation: Portal stellt den Auftrag ein und startet die Aufgabe als Dienstkonto
-          $res = Send-Form "/bereich/$id" "/bereich/${id}?handler=Run" @{}
-          if ($res.Content -match 'sich aber nicht starten') { throw 'Aufgabe nicht gestartet.' }
-          $deadline = (Get-Date).AddMinutes(5)
-          do {
-            Start-Sleep -Seconds 3
-            $job = (Invoke-Sql 'SELECT status, run_id, message FROM jobs ORDER BY id DESC LIMIT 1' |
-              Select-Object -First 1).Split('|')
-            Write-Host "Auftrag: $($job -join ' | ')"
-          } while ($job[0] -in 'queued', 'running' -and (Get-Date) -lt $deadline)
+          # Zeitsteuerung laeuft im App-Pool (Lebenszeichen) und hat die Uhrzeit der
+          # taeglichen Aufgabe als Gesamtlauf uebernommen (Aufgabe war aus, Zeitplan auch)
+          $beat = Invoke-Sql "SELECT value FROM meta WHERE key = 'scheduler_heartbeat'"
+          if (-not $beat) { throw 'Kein Lebenszeichen der Zeitsteuerung (preloadEnabled?).' }
+          $full = Invoke-Sql 'SELECT time, enabled FROM schedules WHERE area_id IS NULL'
+          Write-Host "Lebenszeichen $beat, Gesamtlauf-Zeitplan $full"
+          if (@($full).Count -ne 1) { throw 'Zeitplan fuer den Gesamtlauf fehlt.' }
+
+          # Sofort-Replikation: Portal stellt den Auftrag ein und startet den Sync als Dienstkonto
+          $null = Send-Form "/bereich/$id" "/bereich/${id}?handler=Run" @{}
+          $job = Wait-PortalJob -Until 'done', 'warnings', 'failed', 'blocked', 'aborted', 'cancelled'
           if ($job[0] -ne 'done') { throw "Auftrag endet mit '$($job[0])'" }
 
           # Ergebnis in Open WebUI, Ausschlussliste und Befehl danach
@@ -611,6 +634,36 @@ jobs:
           if ($run.Content -notmatch 'Projekte') { throw 'Lauf fehlt im Verlauf.' }
           $audit = Get-Page '/admin/protokoll'
           if ($audit.Content -notmatch [regex]::Escape($env:USERNAME)) { throw 'Protokoll ohne Benutzer.' }
+
+          # Ein laufender Sync ueberlebt das Recycling des App-Pools (eigener Prozess).
+          # Der Befehl davor haelt den Lauf etwa 20 Sekunden auf.
+          $null = Invoke-Sql "UPDATE areas SET hook_before = 'ping -n 20 127.0.0.1'"
+          $null = Send-Form '/admin/zeitplaene' '/admin/zeitplaene?handler=RunAll' @{}
+          $job = Wait-PortalJob -Until 'running' -Minutes 2
+          Import-Module WebAdministration
+          Restart-WebAppPool -Name 'owui-folder-sync-portal'
+          Write-Host "App-Pool recycelt, Sync-Prozess $($job[3]) laeuft weiter"
+          $job = Wait-PortalJob -Until 'done', 'warnings', 'failed', 'blocked', 'aborted', 'cancelled'
+          if ($job[0] -notin 'done', 'warnings') { throw "Gesamtlauf nach Recycling endet mit '$($job[0])': $($job[2])" }
+          # Nach dem Recycling meldet sich die Zeitsteuerung wieder (preloadEnabled, ohne Aufruf)
+          Start-Sleep -Seconds 30
+          $beat2 = Invoke-Sql "SELECT value FROM meta WHERE key = 'scheduler_heartbeat'"
+          if ($beat2 -eq $beat) { throw 'Zeitsteuerung meldet sich nach dem Recycling nicht.' }
+
+          # Abbrechen: Auftrag endet vor der ersten Sammlung
+          $null = Send-Form '/admin/zeitplaene' '/admin/zeitplaene?handler=RunAll' @{}
+          $null = Wait-PortalJob -Until 'running' -Minutes 2
+          $jobId = Invoke-Sql 'SELECT id FROM jobs ORDER BY id DESC LIMIT 1' | Select-Object -First 1
+          $null = Send-Form '/admin/zeitplaene' "/admin/zeitplaene?handler=Cancel&jobId=$jobId" @{}
+          $job = Wait-PortalJob -Until 'done', 'warnings', 'failed', 'blocked', 'aborted', 'cancelled'
+          if ($job[0] -ne 'cancelled') { throw "Abgebrochener Auftrag endet mit '$($job[0])'" }
+          $null = Invoke-Sql 'UPDATE areas SET hook_before = NULL'
+
+          # Waechter als geplante Aufgabe (portal check-scheduler)
+          Import-Module ./deploy/windows/OwuiFolderSync.Deploy.psm1
+          $result = Invoke-OwuiTaskAndWait -TaskPath '\owui-folder-sync\' -TaskName 'Ueberwachung' -TimeoutSeconds 120
+          Get-Content "$env:DATA_DIR\logs\letzter-check.txt" -Encoding UTF8
+          if ($result -ne 0) { throw "Waechter endet mit $result" }
           Write-Host 'Portal OK.'
 
       - name: Diagnose bei Fehlern

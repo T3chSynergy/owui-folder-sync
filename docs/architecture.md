@@ -437,6 +437,7 @@ ist für Windows-Admins vertraut.
 | 2007 | Bereich aus dem Portal ungültig, übersprungen (verwaiste Sammlungen werden in diesem Lauf nicht markiert) |
 | 2008 | Befehl vor oder nach der Replikation fehlgeschlagen |
 | 2009 | Problem mit der Portal-Datenbank |
+| 2010 | Zeitsteuerung im Portal meldet sich nicht oder ein Auftrag wartet zu lange (`portal check-scheduler`) |
 
 - **Alarmkanal:** Alarme laufen über eine kleine Schnittstelle (`alerts.Alerter`
   mit einer Methode `send`). Heute gehen sie ins Log und ins

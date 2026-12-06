@@ -10,9 +10,15 @@ zu. Die Mitglieder dieser Gruppen pflegen ihren Bereich selbst:
 - pflegen die Liste der Dateitypen und eine Ausschlussliste für Ordner- und
   Dateinamen,
 - sehen vorab, was sich ändern würde (Vorschau mit `plan`),
-- stoßen eine **Sofort-Replikation** an,
+- stoßen eine **Sofort-Replikation** an und können sie abbrechen,
 - sehen die letzten Läufe und die zugehörigen Wissenssammlungen (mit Link in
   Open WebUI).
+
+Admins legen außerdem **Zeitpläne** an, je Bereich und für den Gesamtlauf. Der
+App-Pool des Portals ist damit zugleich der **Sync-Dienst**: Er führt die
+Zeitpläne aus, startet die Synchronisation und kann sie abbrechen. Rechte auf
+geplante Windows-Aufgaben braucht er dafür nicht. Er muss dafür dauerhaft
+laufen (siehe [Dauerbetrieb im IIS](#dauerbetrieb-im-iis)).
 
 Die Synchronisation selbst bleibt das Python-Programm. Portal und Sync teilen
 sich nur die Datenbank `portal.db`; das Portal ruft Open WebUI nie selbst auf.
@@ -21,8 +27,8 @@ sich nur die Datenbank `portal.db`; das Portal ruft Open WebUI nie selbst auf.
 
 | Rolle | Wer | Darf |
 | --- | --- | --- |
-| Admin | Mitglieder der Gruppen in `Portal:AdminGroups` | alle Bereiche anlegen, ändern, löschen; Windows-Gruppen, Lesegruppen, Befehle davor/danach, Löschschutz, `adopt`; Verlauf aller Läufe und Änderungsprotokoll |
-| Bearbeiter | Mitglieder der **Bearbeiter-Gruppen** eines Bereichs | nur ihre Bereiche: Unterordner an/aus, Dateitypen, Ausschlussliste, Vorschau, Sofort-Replikation, Verlauf des Bereichs |
+| Admin | Mitglieder der Gruppen in `Portal:AdminGroups` | alle Bereiche anlegen, ändern, löschen; Windows-Gruppen, Lesegruppen, Befehle davor/danach, Löschschutz, `adopt`; Zeitpläne, Gesamtlauf starten, alle Aufträge abbrechen; Verlauf aller Läufe und Änderungsprotokoll |
+| Bearbeiter | Mitglieder der **Bearbeiter-Gruppen** eines Bereichs | nur ihre Bereiche: Unterordner an/aus, Dateitypen, Ausschlussliste, Vorschau, Sofort-Replikation und deren Abbruch, Zeitpläne und Verlauf des Bereichs ansehen |
 | alle anderen | angemeldete Windows-Benutzer | sehen eine leere Übersicht |
 
 Die **Lesegruppen** (wer die Sammlung in Open WebUI lesen darf) sind etwas
@@ -74,7 +80,7 @@ Dienstkonto über `cmd /c`, mit Zeitlimit (Vorgabe 600 Sekunden).
 | `OWUI_SYNC_PHASE` | `before` oder `after` |
 | `OWUI_SYNC_ENTRY` | Name des Bereichs |
 | `OWUI_SYNC_PATH` | Ordner des Bereichs |
-| `OWUI_SYNC_STATUS` | nur danach: `ok`, `warnings`, `failed`, `blocked`, `skipped` |
+| `OWUI_SYNC_STATUS` | nur danach: `ok`, `warnings`, `failed`, `blocked`, `skipped`, `cancelled` |
 
 - Schlägt der Befehl **davor** fehl (Exit-Code ≠ 0, Zeitlimit), wird der Bereich
   in diesem Lauf nicht repliziert und wie ein nicht erreichbarer Ordner
@@ -83,51 +89,113 @@ Dienstkonto über `cmd /c`, mit Zeitlimit (Vorgabe 600 Sekunden).
   Replikation fehlgeschlagen ist; das Ergebnis steht in `OWUI_SYNC_STATUS`.
 - Fehler beider Befehle stehen im Verlauf und lösen Ereignis 2008 aus.
 
-## Sofort-Replikation
+## Zeitpläne und Aufträge
 
-1. Der Bearbeiter klickt „Jetzt replizieren“. Das Portal trägt einen Auftrag in
-   `portal.db` ein und startet die geplante Aufgabe `\owui-folder-sync\Sofort`
-   (`schtasks /Run`). Ein zweiter Klick, solange ein Auftrag offen ist, wird
-   abgewiesen; zwischen zwei Aufträgen eines Bereichs liegen mindestens
-   `Portal:MinMinutesBetweenRuns` Minuten (Vorgabe 10).
-2. Die Aufgabe ruft `owui-folder-sync run --queued` auf. Läuft gerade der
-   tägliche Lauf, wartet sie bis zu 60 Minuten auf die Sperre.
-3. Sie arbeitet alle offenen Aufträge nacheinander ab, jeden nur für seinen
-   Bereich. Mehrere Aufträge desselben Bereichs werden zusammengefasst.
-4. Wird die Aufgabe gestartet, während sie läuft, startet sie danach noch einmal
-   (Einstellung „In Warteschlange einreihen“). So geht kein Auftrag verloren.
-   Lässt sie sich nicht starten, bleibt der Auftrag stehen und wird beim
-   nächsten Start der Aufgabe abgearbeitet.
+Alles, was synchronisiert werden soll, wird ein **Auftrag** in `portal.db`. Die
+Zeitsteuerung im App-Pool prüft alle 20 Sekunden
+(`Portal:SchedulerIntervalSeconds`), ob ein Termin fällig ist oder ein Auftrag
+wartet, und startet dann `owui-folder-sync run --queued` als eigenen Prozess.
+Der arbeitet alle wartenden Aufträge nacheinander ab.
 
-Damit das Portal die Aufgabe starten darf, gibt `Install-OwuiFolderSync.ps1`
-dem Dienstkonto das Recht „Lesen und Ausführen“ auf genau diese Aufgabe.
+- **Zeitpläne** (`/admin/zeitplaene`): je Bereich beliebig viele, dazu der
+  **Gesamtlauf** aller Einträge aus `config.yaml` und aller Bereiche. Jeder
+  Zeitplan hat eine Uhrzeit (Ortszeit des Servers), Wochentage und einen
+  Schalter. Nur der Gesamtlauf markiert nicht mehr vorhandene Sammlungen als
+  „verwaist“; ein Bereichs-Zeitplan synchronisiert nur seinen Bereich.
+- **Sofort-Replikation**: „Jetzt replizieren“ auf der Bereichsseite legt einen
+  Auftrag an; die Zeitsteuerung startet ihn sofort. Ein zweiter Klick, solange
+  ein Auftrag des Bereichs wartet oder läuft, wird abgewiesen; zwischen zwei
+  Sofort-Replikationen liegen mindestens `Portal:MinMinutesBetweenRuns` Minuten
+  (Vorgabe 10). Admins starten unter „Zeitpläne“ auch einen Gesamtlauf von Hand.
+- **Genau einmal**: Ein Termin wird in der Datenbank als ausgelöst markiert
+  (Vergleich und Tausch), bevor der Auftrag entsteht. Laufen beim Recycling kurz
+  zwei Arbeitsprozesse, löst trotzdem nur einer den Termin aus. Wartet oder läuft
+  für dasselbe Ziel schon ein Auftrag, wird der Termin übersprungen.
+- **Ein Sync zur Zeit**: Eine Startsperre in `portal.db` (Prozess des zuletzt
+  gestarteten Syncs) verhindert einen zweiten Start, solange der erste läuft.
+  Zusätzlich hält der Sync seine Sperrdatei; ein von Hand gestarteter Lauf auf
+  dem Server und ein Auftrag laufen nie gleichzeitig (der spätere wartet bis zu
+  `Portal:WaitForLockMinutes` Minuten).
+- **Verpasste Termine**: War das Portal zum Termin nicht aktiv (Neustart des
+  Servers, Wartung), holt es den zuletzt verpassten Termin nach, wenn er höchstens
+  `Portal:CatchUpHours` Stunden (Vorgabe 12) zurückliegt. Ältere Termine
+  verfallen. Wird ein Zeitplan geändert, zählen nur Termine danach.
+- **Abbrechen**: Ein wartender Auftrag wird sofort storniert. Ein laufender
+  bekommt den Status „wird abgebrochen“ und endet nach der Wissenssammlung, die
+  er gerade bearbeitet (Status „abgebrochen (im Portal)“, Befehl danach mit
+  `OWUI_SYNC_STATUS=cancelled`). Reagiert er nach `Portal:HardCancelMinutes`
+  Minuten (Vorgabe 10) noch nicht, beendet das Portal den Prozess hart. Ein
+  abgebrochener Lauf markiert nichts als verwaist.
+- **Abgestürzter Sync**: Ist der Prozess eines laufenden Auftrags verschwunden,
+  markiert die Zeitsteuerung den Auftrag als „abgebrochen“.
+
+Die Ausgabe des zuletzt gestarteten Syncs steht in
+`C:\ProgramData\owui-folder-sync\logs\letzter-queued.txt`, die ausführliche
+Logdatei wie immer daneben.
+
+### Wächter
+
+Die Zeitsteuerung schreibt bei jedem Durchgang ein Lebenszeichen in `portal.db`.
+Die geplante Aufgabe `\owui-folder-sync\Ueberwachung` ruft stündlich
+`owui-folder-sync portal check-scheduler` auf und meldet **Ereignis 2010**, wenn
+
+- Zeitpläne eingeschaltet sind, das Lebenszeichen aber älter als 15 Minuten ist
+  (App-Pool gestoppt, falsches Kennwort, Absturz), oder
+- ein Auftrag länger als 30 Minuten wartet.
+
+## Dauerbetrieb im IIS
+
+Der App-Pool ist der Sync-Dienst und muss immer laufen. `Install-OwuiPortal.ps1`
+stellt ihn so ein:
+
+| Einstellung | Wert | Wozu |
+| --- | --- | --- |
+| App-Pool `startMode` | `AlwaysRunning` | startet mit dem IIS, nicht erst beim ersten Aufruf |
+| App-Pool `idleTimeout` | `0` | wird im Leerlauf nicht beendet |
+| App-Pool `recycling.periodicRestart.time` | `0` | kein Recycling alle 29 Stunden |
+| Website `preloadEnabled` | `true` | lädt die Anwendung (und damit die Zeitsteuerung) sofort; braucht das Feature „Anwendungsinitialisierung“ (`Web-AppInit`) |
+
+Recycelt der IIS den App-Pool trotzdem (Konfigurationsänderung, Update,
+Speichergrenze), läuft ein gerade laufender Sync weiter: Das Portal startet ihn
+über WMI als eigenständigen Prozess, der nicht zum Arbeitsprozess des IIS
+gehört. Der neue Arbeitsprozess übernimmt die Überwachung über die Prozess-ID in
+`portal.db`. Bei einem Update hält `Install-OwuiPortal.ps1` den App-Pool kurz an;
+auch dann läuft ein Sync weiter.
+
+Die tägliche Windows-Aufgabe `\owui-folder-sync\Synchronisation` übernimmt das
+Portal: `Install-OwuiPortal.ps1` legt ihre Uhrzeit als Zeitplan „Gesamtlauf“ an
+(ausgeschaltet, wenn die Aufgabe aus war) und schaltet die Aufgabe aus. Mit
+`-KeepWindowsTask` bleibt alles wie es ist. Die Aufgabe „Sofort“ früherer
+Versionen wird entfernt. Ohne Portal läuft der Sync wie bisher allein über die
+tägliche Aufgabe.
 
 ## Verlauf und Protokoll
 
 - **Verlauf** (`/admin/verlauf`, je Bereich auf seiner Seite): jeder Lauf mit
-  Auslöser (täglich, Sofort mit Benutzer, Kommandozeile), Dauer, Exit-Code und
+  Auslöser (Zeitplan, Sofort-Replikation, Kommandozeile), Dauer, Exit-Code und
   Ergebnis je Bereich und Sammlung (neu, geändert, gelöscht, Meldungen).
 - **Wissenssammlungen**: je Bereich die zugehörigen Sammlungen mit ID, Stand
   und Link in Open WebUI (`Portal:OpenWebUiUrl`).
 - **Änderungsprotokoll** (`/admin/protokoll`): wer wann welchen Bereich
-  angelegt, geändert (mit alten und neuen Werten), gelöscht oder eine
-  Replikation angestoßen hat.
+  angelegt, geändert (mit alten und neuen Werten), gelöscht, eine Replikation
+  angestoßen oder abgebrochen und Zeitpläne geändert hat.
 
 ## Datenbank `portal.db`
 
 SQLite-Datei im Datenordner (`C:\ProgramData\owui-folder-sync\portal.db`), im
 WAL-Modus, damit Portal und Sync gleichzeitig darauf zugreifen können. Das
-Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 1, in
+Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 2, in
 `PRAGMA user_version`). Wer was schreibt:
 
 | Tabelle | Schreibt |
 | --- | --- |
-| `areas`, `audit` | Portal |
-| `jobs` | Portal legt an, Sync setzt den Status |
+| `areas`, `schedules`, `audit` | Portal |
+| `jobs` | Portal legt an und fordert Abbrüche an, Sync setzt den Status |
 | `runs`, `run_areas`, `collections` | Sync |
+| `meta` | Portal (Lebenszeichen, Startsperre) |
 
 `owui-folder-sync portal init-db` legt die Datei an bzw. hebt sie auf die
-aktuelle Version. Passt die Version nicht, zeigt das Portal eine Fehlerseite und
+aktuelle Version (von Version 1 auf 2 bleiben alle Aufträge erhalten). Passt die Version nicht, zeigt das Portal eine Fehlerseite und
 der Sync bricht ab, statt mit einem falschen Schema zu arbeiten. Zur Sicherung
 reicht es, die Datei mit dem Datenordner zu sichern.
 
@@ -145,8 +213,8 @@ Voraussetzungen auf dem Server, auf dem owui-folder-sync schon installiert ist
 
 Den Programmstand erzeugt `dotnet publish portal/src/OwuiFolderSync.Portal -c
 Release -o C:\Temp\owui-portal`, oder er kommt als Artefakt `owui-portal` aus
-GitHub Actions. Dann zuerst den Sync aktualisieren (legt die Aufgabe „Sofort“
-an) und danach das Portal installieren:
+GitHub Actions. Dann zuerst den Sync aktualisieren und danach das Portal
+installieren:
 
 ```powershell
 cd C:\Temp\owui-folder-sync\deploy\windows
@@ -157,17 +225,20 @@ $cred = Get-Credential 'FIRMA\svc-owui-sync'
     -CertificateThumbprint <Fingerabdruck> -AdminGroups 'FIRMA\OWUI-Sync-Admins'
 ```
 
-`Install-OwuiPortal.ps1` installiert IIS mit Windows-Authentifizierung, kopiert
-das Portal nach `C:\Program Files\owui-folder-sync\portal`, schreibt
+`Install-OwuiPortal.ps1` installiert IIS mit Windows-Authentifizierung und
+Anwendungsinitialisierung, kopiert das Portal nach
+`C:\Program Files\owui-folder-sync\portal`, schreibt
 `appsettings.Production.json`, ergänzt `config.yaml` um den Abschnitt `portal`,
 legt `portal.db` an, richtet den App-Pool `owui-folder-sync-portal` unter dem
-Dienstkonto und die Website `owui-folder-sync` (HTTPS, nur
-Windows-Authentifizierung) ein. Erneut ausgeführt aktualisiert es die
+Dienstkonto für den Dauerbetrieb und die Website `owui-folder-sync` (HTTPS, nur
+Windows-Authentifizierung) ein, übernimmt die tägliche Aufgabe als Zeitplan und
+legt die Aufgabe „Ueberwachung“ an. Erneut ausgeführt aktualisiert es die
 Programmdateien und lässt die Einstellungen stehen.
 
-Das Portal läuft unter **demselben Dienstkonto** wie der Sync. Es braucht
-dieselben Leserechte auf den Ordnern (Unterordner anzeigen, Vorschau),
-Schreibrechte auf `portal.db` und das Recht, die Aufgabe „Sofort“ zu starten.
+Das Portal läuft unter **demselben Dienstkonto** wie der Sync, denn es startet
+ihn: Der Sync läuft unter dem Konto des App-Pools und liest den API-Key per DPAPI
+aus dessen Benutzerprofil. Das Konto braucht Leserechte auf den Ordnern und
+Schreibrechte im Datenordner (beides vergibt `Install-OwuiFolderSync.ps1`).
 
 ### Kerberos (SPN)
 
@@ -194,11 +265,16 @@ geschrieben, bei Updates unverändert):
 | `AdminGroups` | Windows-Gruppen der Admins |
 | `DefaultDomain` | Domäne für Gruppen ohne Präfix |
 | `OpenWebUiUrl` | Adresse von Open WebUI für Links auf Sammlungen |
-| `ImmediateTask` | Aufgabe für die Sofort-Replikation (`\owui-folder-sync\Sofort`) |
 | `MinMinutesBetweenRuns` | Mindestabstand zwischen zwei Sofort-Replikationen eines Bereichs |
 | `AllowedFileTypes` | optional: Dateitypen, aus denen Bearbeiter wählen dürfen |
-| `SyncExecutable`, `SyncConfig` | für Vorschau und Prüfung (`owui-folder-sync plan`/`validate`) |
+| `SyncExecutable`, `SyncConfig` | `owui-folder-sync.exe` und `config.yaml`: Sync, Vorschau und Prüfung |
 | `PreviewTimeoutSeconds` | Zeitlimit der Vorschau |
+| `SchedulerEnabled` | Zeitsteuerung an (Vorgabe `true`); aus nur, wenn ein anderes Portal sie übernimmt |
+| `SchedulerIntervalSeconds` | Prüfintervall der Zeitsteuerung (Vorgabe 20) |
+| `CatchUpHours` | verpasste Termine bis zu so vielen Stunden nachholen (Vorgabe 12) |
+| `HardCancelMinutes` | nach so vielen Minuten ohne Reaktion auf einen Abbruch den Prozess beenden (Vorgabe 10) |
+| `WaitForLockMinutes` | so lange wartet ein gestarteter Sync auf einen anderen Lauf (Vorgabe 60) |
+| `LogDirectory` | Ordner für `letzter-queued.txt` (Vorgabe: `logs` neben `config.yaml`) |
 
 Nach einer Änderung den App-Pool recyceln.
 
@@ -214,7 +290,8 @@ Domänenkonto mit Kennwort** (z. B. `FIRMA\svc-owui-sync`). Das Konto braucht:
 - keine Adminrechte auf dem Server (die Skripte vergeben, was nötig ist:
   Anmelden als Batchauftrag, Rechte auf dem Datenordner).
 
-Das Kennwort steht danach in der Aufgabenplanung (drei Aufgaben) und im App-Pool.
+Das Kennwort steht danach in der Aufgabenplanung (Synchronisation, Probelauf,
+Ueberwachung) und im App-Pool.
 **Bei einem Kennwortwechsel** beide Skripte mit dem neuen Kennwort erneut
 ausführen (`Install-OwuiFolderSync.ps1` und `Install-OwuiPortal.ps1`, jeweils
 `-ServiceAccountCredential`). Den API-Key muss man dabei nicht neu speichern:
@@ -234,15 +311,16 @@ und Verlauf bleiben erhalten. Ablauf:
    über die Lesegruppe aus `New-OwuiGmsa.ps1`, in die auch das alte Konto
    gehört). Prüfen, dass das gMSA alle Ordner der Bereiche lesen kann.
 3. **Sync umstellen**: `.\Install-OwuiFolderSync.ps1 -GmsaAccount
-   'FIRMA\gmsa-owuisync$'`. Das trägt das gMSA in alle Aufgaben ein, gibt ihm
-   die Rechte auf dem Datenordner und das Startrecht auf „Sofort“.
+   'FIRMA\gmsa-owuisync$'`. Das trägt das gMSA in die Aufgaben ein und gibt
+   ihm die Rechte auf dem Datenordner.
 4. **API-Key neu speichern**: `.\Set-OwuiApiKey.ps1 -GmsaAccount
    'FIRMA\gmsa-owuisync$'`. Der alte Key ist per DPAPI an das alte Konto
    gebunden und für das gMSA nicht lesbar.
 5. **Portal umstellen**: `.\Install-OwuiPortal.ps1 -GmsaAccount
    'FIRMA\gmsa-owuisync$' -PortalPath <Stand> -HostName owui-sync.firma.local
-   -CertificateThumbprint <Fingerabdruck>` (setzt den App-Pool auf das gMSA,
-   leeres Kennwort).
+   -CertificateThumbprint <Fingerabdruck>` (setzt den App-Pool und die Aufgabe
+   „Ueberwachung“ auf das gMSA, leeres Kennwort). Ab jetzt starten alle
+   Zeitpläne und Sofort-Replikationen unter dem gMSA.
 6. **SPN umziehen** (Domänen-Admin):
 
    ```powershell
@@ -258,8 +336,7 @@ und Verlauf bleiben erhalten. Ablauf:
    (`icacls C:\ProgramData\owui-folder-sync /remove FIRMA\svc-owui-sync`).
 
 Die Rechte, die die Skripte vergeben (Datenordner „Ändern“, `config.yaml`
-„Lesen“, Startrecht auf die Aufgabe „Sofort“, Anmelden als Batchauftrag),
-gelten danach für das gMSA.
+„Lesen“, Anmelden als Batchauftrag), gelten danach für das gMSA.
 
 ## Entwicklung
 
@@ -272,8 +349,10 @@ dotnet format --verify-no-changes
 
 Die Tests starten das Portal im Speicher (ohne IIS) mit einer Test-Anmeldung
 (Benutzer und Gruppen aus HTTP-Headern), einer Datenbank aus derselben
-Schema-Datei wie der Sync und Attrappen für Aufgabenplanung und CLI. Die
-Probe-Installation in GitHub Actions (`windows-install`) installiert das Portal
-zusätzlich in einem echten IIS unter einem lokalen Dienstkonto, legt einen
-Bereich über die Weboberfläche an, löst eine Sofort-Replikation aus und prüft
-Ergebnis, Befehl danach und Verlauf.
+Schema-Datei wie der Sync, einer stellbaren Uhr und Attrappen für den
+Prozessstart und die CLI. Die Probe-Installation in GitHub Actions
+(`windows-install`) installiert das Portal zusätzlich in einem echten IIS unter
+einem lokalen Dienstkonto, legt einen Bereich über die Weboberfläche an, löst
+eine Sofort-Replikation aus und prüft Ergebnis, Befehl danach und Verlauf. Dann
+recycelt sie den App-Pool während eines laufenden Gesamtlaufs (der Lauf muss
+fertig werden), bricht einen Lauf ab und startet den Wächter.

@@ -7,8 +7,10 @@
 .DESCRIPTION
     Auszuführen als lokaler Administrator auf dem Server, auf dem
     owui-folder-sync bereits installiert ist (Install-OwuiFolderSync.ps1). Das
-    Portal läuft unter demselben Dienstkonto wie der Sync, damit es die Ordner
-    lesen, portal.db schreiben und die Aufgabe "Sofort" starten kann.
+    Portal läuft unter demselben Dienstkonto wie der Sync: Es liest die Ordner,
+    schreibt portal.db und ist zugleich der Sync-Dienst. Seine Zeitsteuerung
+    legt Aufträge aus den Zeitplänen an und startet owui-folder-sync als eigenen
+    Prozess. Dafür muss der App-Pool dauerhaft laufen.
 
     Das Skript ist idempotent. Erneut ausgeführt mit einem neueren Stand
     aktualisiert es die Programmdateien; appsettings.Production.json bleibt,
@@ -16,19 +18,28 @@
 
     Schritte:
 
-    1. IIS mit Windows-Authentifizierung und Verwaltungsskripten installieren
-       (Windows-Features), ASP.NET Core Module V2 (Hosting Bundle) prüfen.
+    1. IIS mit Windows-Authentifizierung, Anwendungsinitialisierung und
+       Verwaltungsskripten installieren (Windows-Features), ASP.NET Core Module V2
+       (Hosting Bundle) prüfen.
     2. Programmdateien nach <InstallDir>\portal kopieren (App-Pool dafür kurz anhalten).
     3. appsettings.Production.json schreiben (Datenbank, Admin-Gruppen, Domäne,
-       Open WebUI, Pfad zu owui-folder-sync, Aufgabe "Sofort").
+       Open WebUI, Pfad zu owui-folder-sync).
     4. config.yaml um den Abschnitt "portal" ergänzen (falls er fehlt) und
        portal.db mit "owui-folder-sync portal init-db" anlegen bzw. anheben.
     5. App-Pool "owui-folder-sync-portal": ohne .NET-CLR, Identität = Dienstkonto,
-       Benutzerprofil laden (für DPAPI bei Vorschau und Prüfung).
+       Benutzerprofil laden (für DPAPI beim Sync), Dauerbetrieb: startMode
+       AlwaysRunning, kein Leerlauf-Timeout, kein zeitgesteuertes Recycling.
     6. Website "owui-folder-sync" mit HTTPS-Bindung (Zertifikat aus dem
-       Speicher "Eigene Zertifikate" des Computers), nur Windows-Authentifizierung,
-       Kerberos über die Anmeldedaten des App-Pools (useAppPoolCredentials).
-    7. SPN prüfen und den Befehl für die Domänen-Admins ausgeben.
+       Speicher "Eigene Zertifikate" des Computers), preloadEnabled (startet die
+       Anwendung ohne ersten Aufruf), nur Windows-Authentifizierung, Kerberos über
+       die Anmeldedaten des App-Pools (useAppPoolCredentials).
+    7. Zeitsteuerung übernehmen: Uhrzeit der täglichen Aufgabe
+       "\owui-folder-sync\Synchronisation" als Zeitplan "Gesamtlauf" anlegen und die
+       Aufgabe ausschalten (nicht mit -KeepWindowsTask). Aufgabe "Sofort" früherer
+       Versionen entfernen. Aufgabe "\owui-folder-sync\Ueberwachung" anlegen:
+       stündlich "portal check-scheduler" (Ereignis 2010, wenn die Zeitsteuerung
+       steht).
+    8. SPN prüfen und den Befehl für die Domänen-Admins ausgeben.
 
     Das Portal selbst wird nicht hier gebaut. Den Stand erzeugt
     "dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o <Ordner>"
@@ -71,6 +82,10 @@
 .PARAMETER AllowedFileTypes
     Optional: Dateimuster, aus denen Bearbeiter wählen dürfen (z. B. '*.pdf','*.docx').
 
+.PARAMETER KeepWindowsTask
+    Die tägliche Aufgabe "Synchronisation" nicht ausschalten und keinen Zeitplan
+    für den Gesamtlauf anlegen (z. B. wenn ein anderer Server die Läufe startet).
+
 .EXAMPLE
     .\Install-OwuiPortal.ps1 -ServiceAccountCredential (Get-Credential 'FIRMA\svc-owui-sync') `
         -PortalPath C:\Temp\owui-portal -HostName owui-sync.firma.local `
@@ -103,6 +118,8 @@ param(
     [string] $OpenWebUiUrl,
 
     [string[]] $AllowedFileTypes,
+
+    [switch] $KeepWindowsTask,
 
     [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
@@ -150,16 +167,19 @@ Write-OwuiInfo "Konto: $($svc.Account) ($($svc.Sid.Value))"
 # 1. IIS ----------------------------------------------------------------------
 Write-OwuiStep 'IIS und ASP.NET Core Module'
 if (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue) {
-    $features = 'Web-Server', 'Web-Windows-Auth', 'Web-Scripting-Tools', 'Web-Mgmt-Console'
+    # Web-AppInit: Anwendungsinitialisierung (preloadEnabled), damit die Zeitsteuerung
+    # nach jedem Start des App-Pools sofort läuft, nicht erst beim ersten Aufruf.
+    $features = 'Web-Server', 'Web-Windows-Auth', 'Web-AppInit', 'Web-Scripting-Tools', 'Web-Mgmt-Console'
     $missing = @($features | Where-Object { -not (Get-WindowsFeature -Name $_).Installed })
     if ($missing) {
         Write-OwuiInfo "Installiere Windows-Features: $($missing -join ', ') ..."
         Install-WindowsFeature -Name $missing | Out-Null
     }
-    Write-OwuiOk 'IIS mit Windows-Authentifizierung ist installiert.'
+    Write-OwuiOk 'IIS mit Windows-Authentifizierung und Anwendungsinitialisierung ist installiert.'
 }
 else {
-    Write-Warning 'Install-WindowsFeature fehlt (kein Windows Server?). IIS, Windows-Authentifizierung und die IIS-Verwaltungsskripte müssen installiert sein.'
+    Write-Warning ('Install-WindowsFeature fehlt (kein Windows Server?). IIS, Windows-Authentifizierung, ' +
+        'Anwendungsinitialisierung und die IIS-Verwaltungsskripte müssen installiert sein.')
 }
 $ancm = Join-Path $env:ProgramFiles 'IIS\Asp.Net Core Module\V2\aspnetcorev2.dll'
 if (-not (Test-Path -LiteralPath $ancm)) {
@@ -174,6 +194,7 @@ Write-OwuiStep "Programmdateien nach $portalDir"
 $pool = $defaults.PortalAppPool
 $site = $defaults.PortalSiteName
 $poolExists = Test-Path "IIS:\AppPools\$pool"
+# Ein laufender Sync ist ein eigener Prozess und läuft beim Anhalten des App-Pools weiter.
 if ($poolExists -and (Get-WebAppPoolState -Name $pool).Value -eq 'Started') {
     Stop-WebAppPool -Name $pool
     for ($i = 0; $i -lt 30 -and (Get-WebAppPoolState -Name $pool).Value -ne 'Stopped'; $i++) { Start-Sleep -Seconds 1 }
@@ -205,7 +226,6 @@ else {
             AdminGroups      = @($AdminGroups)
             DefaultDomain    = $DefaultDomain
             OpenWebUiUrl     = $OpenWebUiUrl
-            ImmediateTask    = "$($defaults.TaskPath)$($defaults.QueueTaskName)"
             AllowedFileTypes = @($AllowedFileTypes | Where-Object { $_ })
             SyncExecutable   = $toolExe
             SyncConfig       = $configFile
@@ -240,7 +260,12 @@ if (-not $poolExists) {
 }
 $poolPath = "IIS:\AppPools\$pool"
 Set-ItemProperty $poolPath -Name managedRuntimeVersion -Value ''
+# Dauerbetrieb: Der App-Pool ist der Sync-Dienst (Zeitsteuerung) und darf nicht
+# im Leerlauf beendet oder alle 29 Stunden recycelt werden.
 Set-ItemProperty $poolPath -Name startMode -Value 'AlwaysRunning'
+Set-ItemProperty $poolPath -Name autoStart -Value $true
+Set-ItemProperty $poolPath -Name processModel.idleTimeout -Value ([TimeSpan]::Zero)
+Set-ItemProperty $poolPath -Name recycling.periodicRestart.time -Value ([TimeSpan]::Zero)
 Set-ItemProperty $poolPath -Name processModel.loadUserProfile -Value $true
 Set-ItemProperty $poolPath -Name processModel.identityType -Value 3  # SpecificUser
 Set-ItemProperty $poolPath -Name processModel.userName -Value $svc.Account
@@ -250,7 +275,7 @@ if ($svc.IsGmsa) {
 else {
     Set-ItemProperty $poolPath -Name processModel.password -Value $svc.Credential.GetNetworkCredential().Password
 }
-Write-OwuiOk "läuft als $($svc.Account), ohne .NET-CLR, Benutzerprofil wird geladen."
+Write-OwuiOk "läuft als $($svc.Account), ohne .NET-CLR, Benutzerprofil wird geladen, dauerhaft aktiv."
 
 # 6. Website ------------------------------------------------------------------
 Write-OwuiStep "Website '$site'"
@@ -279,6 +304,9 @@ else {
     Write-Warning "Nur HTTP (http://$HostName`:$Port). Im Betrieb HTTPS mit -CertificateThumbprint verwenden."
 }
 
+# Anwendung beim Start des App-Pools laden (Anwendungsinitialisierung), nicht erst beim ersten Aufruf.
+Set-ItemProperty "IIS:\Sites\$site" -Name applicationDefaults.preloadEnabled -Value $true
+
 $auth = 'system.webServer/security/authentication'
 $psPath = 'MACHINE/WEBROOT/APPHOST'
 Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/anonymousAuthentication" -Name enabled -Value $false
@@ -291,7 +319,43 @@ Write-OwuiOk 'Nur Windows-Authentifizierung (Kerberos/NTLM), anonym aus.'
 Start-WebAppPool -Name $pool -ErrorAction SilentlyContinue
 if ((Get-Website -Name $site).State -ne 'Started') { Start-Website -Name $site }
 
-# 7. SPN ----------------------------------------------------------------------
+# 7. Zeitsteuerung ------------------------------------------------------------
+Write-OwuiStep 'Zeitsteuerung im Portal'
+$runTask = Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.RunTaskName -ErrorAction SilentlyContinue
+if ($KeepWindowsTask) {
+    Write-OwuiOk 'Tägliche Aufgabe bleibt wie sie ist (-KeepWindowsTask).'
+}
+elseif ($runTask) {
+    $daily = $runTask.Triggers | Where-Object { $_.StartBoundary } | Select-Object -First 1
+    $at = if ($daily) { ([datetime]$daily.StartBoundary).ToString('HH:mm') } else { '02:00' }
+    $ensure = @('--config', $configFile, 'portal', 'ensure-schedule', '--time', $at)
+    # War die Aufgabe aus (vor der Abnahme), bleibt auch der Zeitplan aus.
+    if ($runTask.State -eq 'Disabled') { $ensure += '--disabled' }
+    & $toolExe @ensure
+    if ($LASTEXITCODE -ne 0) { throw "owui-folder-sync portal ensure-schedule ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+    if ($runTask.State -ne 'Disabled') {
+        Disable-ScheduledTask -InputObject $runTask | Out-Null
+        Write-OwuiOk "$($defaults.TaskPath)$($defaults.RunTaskName): ausgeschaltet, den täglichen Lauf startet jetzt das Portal."
+    }
+}
+if (Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -Confirm:$false
+    Write-OwuiOk "$($defaults.TaskPath)$($defaults.QueueTaskName): entfernt (Aufträge startet jetzt das Portal)."
+}
+# Wächter: meldet Ereignis 2010, wenn die Zeitsteuerung steht (App-Pool aus, Kennwort falsch).
+$wrapper = Join-Path $InstallDir 'app\deploy\windows\Invoke-OwuiFolderSync.ps1'
+$watchArgs = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Command check -InstallDir "{1}" -DataDir "{2}"' -f
+    $wrapper, $InstallDir, $DataDir)
+$watchAction = New-ScheduledTaskAction -Execute (Get-OwuiPowerShellExe) -Argument $watchArgs -WorkingDirectory $DataDir
+$watchTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1)
+$watchSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.WatchTaskName -Account $svc `
+    -Action $watchAction -Trigger $watchTrigger -Settings $watchSettings `
+    -Description 'owui-folder-sync: prüft stündlich die Zeitsteuerung im Portal (portal check-scheduler, Ereignis 2010)'
+Write-OwuiOk "$($defaults.TaskPath)$($defaults.WatchTaskName): stündlich"
+
+# 8. SPN ----------------------------------------------------------------------
 Write-OwuiStep 'Kerberos (SPN)'
 $spn = "HTTP/$HostName"
 # über cmd.exe: stderr von setspn soll unter ErrorActionPreference=Stop nicht abbrechen
@@ -306,7 +370,7 @@ else {
         "Liegt $spn schon auf einem anderen Konto (z. B. dem Computerkonto), dort zuerst mit 'setspn -D' entfernen.")
 }
 
-# 8. Test ---------------------------------------------------------------------
+# 9. Test ---------------------------------------------------------------------
 if (-not $SkipTest) {
     Write-OwuiStep 'Aufruf prüfen'
     $url = "${protocol}://$HostName`:$Port/"
@@ -324,6 +388,7 @@ Write-OwuiInfo "Adresse:       ${protocol}://$HostName`:$Port/"
 Write-OwuiInfo "Programm:      $portalDir"
 Write-OwuiInfo "Einstellungen: $settingsFile"
 Write-OwuiInfo "Datenbank:     $database"
+Write-OwuiInfo "Zeitpläne:     ${protocol}://$HostName`:$Port/admin/zeitplaene"
 
 # Exit-Code von robocopy/setspn nicht an den Aufrufer durchreichen
 exit 0
