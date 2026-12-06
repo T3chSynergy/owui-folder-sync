@@ -512,16 +512,15 @@ jobs:
           & dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o $publish
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish: Exit-Code $LASTEXITCODE" }
 
-          # Admin-Gruppe des Portals: lokale Gruppe mit dem Runner-Konto. (Die Gruppe
-          # "Administratoren" taugt nicht: Bei Netzwerkanmeldungen lokaler Konten filtert UAC sie heraus.)
-          New-LocalGroup -Name 'OWUI-Portal-Admins' | Out-Null
-          Add-LocalGroupMember -Group 'OWUI-Portal-Admins' -Member $env:USERNAME
+          # Admin-Gruppe des Portals: Administratoren. Eine neue lokale Gruppe taugt hier nicht:
+          # NTLM-Anmeldungen am eigenen Rechner verwenden das vorhandene Token des Runners,
+          # in dem eine erst jetzt vergebene Mitgliedschaft fehlt.
           Add-Content -LiteralPath $env:GITHUB_ENV -Value 'PORTAL_URL=http://localhost:8099'
 
           $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
           $cred = New-Object Management.Automation.PSCredential ".\$env:SVC_USER", $pw
           & ./deploy/windows/Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath $publish `
-            -HostName localhost -Port 8099 -AllowHttp -AdminGroups "$env:COMPUTERNAME\OWUI-Portal-Admins" `
+            -HostName localhost -Port 8099 -AllowHttp -AdminGroups 'BUILTIN\Administrators' `
             -DefaultDomain $env:COMPUTERNAME -AllowedFileTypes '*.md', '*.txt', '*.pdf'
 
           # Sofort-Aufgabe: Dienstkonto darf sie starten (Freigabe in der Aufgaben-DACL)
@@ -563,7 +562,10 @@ jobs:
 
           # Anmeldung per Windows-Authentifizierung, Admin-Menue sichtbar
           $start = Get-Page '/'
-          if ($start.Content -notmatch 'href="/admin/verlauf"') { throw 'Admin-Menue fehlt (Gruppe nicht erkannt?)' }
+          if ($start.Content -notmatch 'href="/admin/verlauf"') {
+            Write-Host $start.Content
+            throw 'Admin-Menue fehlt (Gruppe nicht erkannt?)'
+          }
 
           # Bereich anlegen; der Ordner wird als Dienstkonto (App-Pool) geprueft
           $dash = [char]0x2013
