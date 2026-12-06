@@ -45,6 +45,7 @@ class EventId(IntEnum):
     AREA_INVALID = 2007
     HOOK_FAILED = 2008
     PORTAL_PROBLEM = 2009
+    SCHEDULER_PROBLEM = 2010
 
 
 @dataclass(frozen=True)

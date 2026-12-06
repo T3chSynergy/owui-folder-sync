@@ -1,9 +1,10 @@
 """Einstiegspunkt ``owui-folder-sync`` mit den Befehlen ``validate``, ``plan``, ``run``,
-``store-api-key`` und ``portal init-db``."""
+``store-api-key`` und ``portal`` (``init-db``, ``check-scheduler``, ``ensure-schedule``)."""
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
 from collections.abc import Sequence
@@ -17,6 +18,7 @@ from owui_folder_sync.exitcodes import ExitCode
 from owui_folder_sync.jobqueue import process_queue
 from owui_folder_sync.logs import setup_logging
 from owui_folder_sync.runner import Options, Runner, print_report
+from owui_folder_sync.watchdog import check_scheduler
 
 CONFIG_ENV = "OWUI_FOLDER_SYNC_CONFIG"
 WINDOWS_DEFAULT_CONFIG = r"C:\ProgramData\owui-folder-sync\config.yaml"
@@ -83,6 +85,30 @@ def build_parser() -> argparse.ArgumentParser:
     portal_cmd = sub.add_parser("portal", help="Datenbank des Self-Service-Portals")
     portal_sub = portal_cmd.add_subparsers(dest="portal_command", required=True, metavar="AKTION")
     portal_sub.add_parser("init-db", help="portal.db anlegen oder auf die aktuelle Version heben")
+    check = portal_sub.add_parser(
+        "check-scheduler",
+        help="Wächter: meldet, wenn die Zeitsteuerung des Portals steht oder Aufträge hängen",
+    )
+    check.add_argument(
+        "--max-age",
+        type=float,
+        default=15.0,
+        metavar="MINUTEN",
+        help="Lebenszeichen der Zeitsteuerung höchstens so alt (Standard: 15)",
+    )
+    check.add_argument(
+        "--max-wait",
+        type=float,
+        default=30.0,
+        metavar="MINUTEN",
+        help="Aufträge warten höchstens so lange (Standard: 30)",
+    )
+    ensure = portal_sub.add_parser(
+        "ensure-schedule",
+        help="Zeitplan für den Gesamtlauf anlegen, falls es keinen gibt (Umzug ins Portal)",
+    )
+    ensure.add_argument("--time", required=True, metavar="HH:MM", help="Uhrzeit (Ortszeit)")
+    ensure.add_argument("--disabled", action="store_true", help="Zeitplan ausgeschaltet anlegen")
     run.add_argument(
         "--allow-mass-delete",
         action="store_true",
@@ -146,7 +172,7 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
         return ExitCode.ABORTED
 
     if args.command == "portal":
-        return _portal_command(config)
+        return _portal_command(config, args)
 
     if args.command == "validate":
         return _validate(config)
@@ -199,16 +225,39 @@ def _validate(config: Config) -> int:
     return ExitCode.OK
 
 
-def _portal_command(config: Config) -> int:
+def _portal_command(config: Config, args: argparse.Namespace) -> int:
     if config.portal is None:
         print("In der Konfiguration fehlt der Abschnitt 'portal'.", file=sys.stderr)
         return ExitCode.ABORTED
+    db = config.portal.database
+    if args.portal_command == "check-scheduler":
+        setup_logging(runtime.log_dir(config), verbose=args.verbose)
+        code, problems = check_scheduler(
+            config, default_alerter(), max_age=args.max_age, max_wait=args.max_wait
+        )
+        for line in problems:
+            print(line, file=sys.stderr)
+        if not problems:
+            print("Zeitsteuerung und Warteschlange in Ordnung.")
+        return code
     try:
-        version = portal.init_db(config.portal.database)
+        if args.portal_command == "ensure-schedule":
+            with portal.connect(db) as conn:
+                created = portal.ensure_full_schedule(
+                    conn, args.time, enabled=not args.disabled, user=getpass.getuser()
+                )
+            state = "ausgeschaltet" if args.disabled else "eingeschaltet"
+            print(
+                f"Zeitplan für den Gesamtlauf angelegt: täglich {args.time} ({state})"
+                if created
+                else "Es gibt schon einen Zeitplan für den Gesamtlauf; nichts geändert."
+            )
+            return ExitCode.OK
+        version = portal.init_db(db)
     except portal.PortalError as exc:
         print(str(exc), file=sys.stderr)
         return ExitCode.ABORTED
-    print(f"Portal-Datenbank bereit (Schema-Version {version}): {config.portal.database}")
+    print(f"Portal-Datenbank bereit (Schema-Version {version}): {db}")
     return ExitCode.OK
 
 

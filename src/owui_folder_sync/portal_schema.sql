@@ -1,4 +1,4 @@
--- Schema der Portal-Datenbank (portal.db), Version 1.
+-- Schema der Portal-Datenbank (portal.db), Version 2.
 -- Gemeinsame Quelle für owui-folder-sync (portal init-db) und die Tests des Portals.
 -- Jede Änderung braucht eine neue Version (SCHEMA_VERSION in portal.py) und eine Migration.
 CREATE TABLE IF NOT EXISTS areas (
@@ -48,16 +48,38 @@ CREATE TABLE IF NOT EXISTS run_areas (
     PRIMARY KEY (run_id, area_id)
 );
 
+-- Zeitpläne: area_id NULL = Gesamtlauf (alle Einträge und Bereiche, mit Verwaist-Prüfung).
+-- time ist die Ortszeit des Servers (HH:MM), weekdays eine Bitmaske (Mo = 1 … So = 64).
+-- last_slot ist der zuletzt ausgelöste Termin (Ortszeit, yyyy-MM-ddTHH:mm); die
+-- Zeitsteuerung des Portals setzt ihn per Vergleich-und-Tausch (Schutz vor Doppelstart).
+CREATE TABLE IF NOT EXISTS schedules (
+    id          INTEGER PRIMARY KEY,
+    area_id     INTEGER REFERENCES areas(id) ON DELETE CASCADE,
+    time        TEXT NOT NULL,
+    weekdays    INTEGER NOT NULL DEFAULT 127,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    last_slot   TEXT,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    updated_by  TEXT
+);
+
+-- Aufträge: area_id NULL = Gesamtlauf. trigger: manual (Klick im Portal) oder scheduled.
+-- status: queued, running, cancelling (Abbruch angefordert), dann done, warnings, failed,
+-- blocked, aborted oder cancelled. pid: Prozess des Syncs, der den Auftrag ausführt.
 CREATE TABLE IF NOT EXISTS jobs (
     id            INTEGER PRIMARY KEY,
-    area_id       INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    area_id       INTEGER REFERENCES areas(id) ON DELETE CASCADE,
+    trigger       TEXT NOT NULL DEFAULT 'manual',
+    schedule_id   INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
     requested_by  TEXT NOT NULL,
     requested_at  TEXT NOT NULL,
     status        TEXT NOT NULL DEFAULT 'queued',
     started_at    TEXT,
     finished_at   TEXT,
     run_id        INTEGER REFERENCES runs(id) ON DELETE SET NULL,
-    message       TEXT
+    message       TEXT,
+    pid           INTEGER
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, id);
 
@@ -86,3 +108,9 @@ CREATE TABLE IF NOT EXISTS audit (
     details  TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_area ON audit (area_id, id);
+
+-- Kleine Statuswerte, z. B. scheduler_heartbeat (letztes Lebenszeichen der Zeitsteuerung, UTC).
+CREATE TABLE IF NOT EXISTS meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);

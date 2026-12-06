@@ -6,7 +6,9 @@ eine SQLite-Datei. Die Aufteilung ist fest:
 | Tabelle | schreibt | Inhalt |
 | --- | --- | --- |
 | ``areas`` | Portal | Bereiche: Ordner, Modus, Gruppen, Einstellungen, Befehle |
-| ``jobs`` | Portal legt an, Sync setzt Status | Sofort-Replikationen (Warteschlange) |
+| ``schedules`` | Portal | Zeitpläne (Gesamtlauf und je Bereich) |
+| ``jobs`` | Portal legt an, Sync setzt Status | Warteschlange: Sofort- und geplante Läufe |
+| ``meta`` | Portal | Lebenszeichen der Zeitsteuerung |
 | ``audit`` | Portal | wer hat wann was geändert oder ausgelöst |
 | ``runs``, ``run_areas`` | Sync | Verlauf der Läufe je Bereich |
 | ``collections`` | Sync | Zuordnung Bereich → Wissenssammlung in Open WebUI |
@@ -18,6 +20,7 @@ Das Schema legt ``owui-folder-sync portal init-db`` an bzw. hebt es an
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,7 +34,7 @@ from pydantic import ValidationError
 
 from owui_folder_sync.config import Source, _format_errors
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = files("owui_folder_sync").joinpath("portal_schema.sql").read_text(encoding="utf-8")
 
@@ -39,6 +42,8 @@ _SCHEMA = files("owui_folder_sync").joinpath("portal_schema.sql").read_text(enco
 class JobStatus:
     QUEUED = "queued"
     RUNNING = "running"
+    CANCELLING = "cancelling"
+    CANCELLED = "cancelled"
     DONE = "done"
     WARNINGS = "warnings"
     FAILED = "failed"
@@ -95,9 +100,44 @@ def init_db(path: str | Path) -> int:
                 f"Portal-Datenbank ist neuer (Version {version}) als dieses Werkzeug "
                 f"({SCHEMA_VERSION})"
             )
+        if version == 1:
+            _migrate_1_to_2(conn)
         conn.executescript(_SCHEMA)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return SCHEMA_VERSION
+
+
+_MIGRATE_1_2_HEAD = """
+BEGIN IMMEDIATE;
+ALTER TABLE jobs RENAME TO jobs_v1;
+DROP INDEX IF EXISTS jobs_status;
+"""
+_MIGRATE_1_2_TAIL = """
+INSERT INTO jobs (id, area_id, trigger, requested_by, requested_at, status,
+                  started_at, finished_at, run_id, message)
+SELECT id, area_id, 'manual', requested_by, requested_at, status,
+       started_at, finished_at, run_id, message FROM jobs_v1;
+DROP TABLE jobs_v1;
+COMMIT;
+"""
+
+
+def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
+    """Version 2: Zeitpläne; Aufträge auch für den Gesamtlauf (area_id NULL).
+
+    SQLite kann NOT NULL nicht nachträglich entfernen, daher wird ``jobs`` neu
+    aufgebaut (die neue Tabelle legt das Schema-Skript danach an).
+    """
+    script = _MIGRATE_1_2_HEAD + _SCHEMA + _MIGRATE_1_2_TAIL
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.executescript(script)
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 # --------------------------------------------------------------------------- #
@@ -176,8 +216,11 @@ def area_name(conn: sqlite3.Connection, area_id: int) -> str | None:
 @dataclass(frozen=True)
 class Job:
     id: int
-    area_id: int
+    area_id: int | None
+    """``None`` = Gesamtlauf."""
     requested_by: str
+    trigger: str = "manual"
+    """``manual`` (Klick im Portal) oder ``scheduled`` (Zeitplan)."""
 
 
 def reset_stale_jobs(conn: sqlite3.Connection) -> int:
@@ -186,8 +229,14 @@ def reset_stale_jobs(conn: sqlite3.Connection) -> int:
     Nur aufrufen, während die Sperre gehalten wird.
     """
     cur = conn.execute(
-        "UPDATE jobs SET status = ?, finished_at = ?, message = ? WHERE status = ?",
-        (JobStatus.ABORTED, now(), "Lauf wurde unterbrochen", JobStatus.RUNNING),
+        "UPDATE jobs SET status = ?, finished_at = ?, message = ? WHERE status IN (?, ?)",
+        (
+            JobStatus.ABORTED,
+            now(),
+            "Lauf wurde unterbrochen",
+            JobStatus.RUNNING,
+            JobStatus.CANCELLING,
+        ),
     )
     return cur.rowcount
 
@@ -195,27 +244,28 @@ def reset_stale_jobs(conn: sqlite3.Connection) -> int:
 def claim_next_job(conn: sqlite3.Connection) -> Job | None:
     """Ältesten offenen Auftrag nehmen und auf „läuft“ setzen.
 
-    Weitere offene Aufträge für denselben Bereich werden mit erledigt, sie würden
-    nur dasselbe noch einmal tun.
+    Weitere offene Aufträge für denselben Bereich (bzw. weitere Gesamtläufe) werden
+    mit erledigt, sie würden nur dasselbe noch einmal tun.
     """
     conn.execute("BEGIN IMMEDIATE")
     try:
         row = conn.execute(
-            "SELECT id, area_id, requested_by FROM jobs WHERE status = ? ORDER BY id LIMIT 1",
+            "SELECT id, area_id, requested_by, trigger FROM jobs WHERE status = ? "
+            "ORDER BY id LIMIT 1",
             (JobStatus.QUEUED,),
         ).fetchone()
         if row is None:
             conn.execute("COMMIT")
             return None
         conn.execute(
-            "UPDATE jobs SET status = ?, started_at = ? WHERE status = ? AND area_id = ?",
-            (JobStatus.RUNNING, now(), JobStatus.QUEUED, row["area_id"]),
+            "UPDATE jobs SET status = ?, started_at = ?, pid = ? WHERE status = ? AND area_id IS ?",
+            (JobStatus.RUNNING, now(), os.getpid(), JobStatus.QUEUED, row["area_id"]),
         )
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
         raise
-    return Job(row["id"], row["area_id"], row["requested_by"])
+    return Job(row["id"], row["area_id"], row["requested_by"], row["trigger"])
 
 
 def finish_job(
@@ -223,9 +273,22 @@ def finish_job(
 ) -> None:
     conn.execute(
         "UPDATE jobs SET status = ?, finished_at = ?, run_id = ?, message = ? "
-        "WHERE status = ? AND area_id = ?",
-        (status, now(), run_id, message, JobStatus.RUNNING, job.area_id),
+        "WHERE status IN (?, ?) AND area_id IS ?",
+        (status, now(), run_id, message, JobStatus.RUNNING, JobStatus.CANCELLING, job.area_id),
     )
+
+
+def cancel_requested(path: str | Path, job: Job) -> bool:
+    """Wurde im Portal „Abbrechen“ für diesen Auftrag gedrückt?"""
+    try:
+        with connect(path) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM jobs WHERE status = ? AND area_id IS ? LIMIT 1",
+                (JobStatus.CANCELLING, job.area_id),
+            ).fetchone()
+    except PortalError:
+        return False  # im Zweifel weiterlaufen; der Lauf selbst bleibt korrekt
+    return row is not None
 
 
 # --------------------------------------------------------------------------- #
@@ -338,3 +401,75 @@ def mark_orphaned(conn: sqlite3.Connection, kb_ids: list[str], since: str) -> No
             "WHERE kb_id = ?",
             (f"verwaist seit {since}", now(), kb_id),
         )
+
+
+# --------------------------------------------------------------------------- #
+# Zeitsteuerung (Wächter)
+# --------------------------------------------------------------------------- #
+
+HEARTBEAT_KEY = "scheduler_heartbeat"
+
+
+@dataclass(frozen=True)
+class SchedulerState:
+    enabled_schedules: int
+    heartbeat: datetime | None
+    oldest_queued: datetime | None
+    """Ältester Auftrag, der noch wartet (``None``, wenn keiner wartet)."""
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def scheduler_state(conn: sqlite3.Connection) -> SchedulerState:
+    enabled = conn.execute("SELECT COUNT(*) FROM schedules WHERE enabled = 1").fetchone()[0]
+    beat = conn.execute("SELECT value FROM meta WHERE key = ?", (HEARTBEAT_KEY,)).fetchone()
+    queued = conn.execute(
+        "SELECT MIN(requested_at) FROM jobs WHERE status = ?", (JobStatus.QUEUED,)
+    ).fetchone()[0]
+    return SchedulerState(enabled, _parse_time(beat[0] if beat else None), _parse_time(queued))
+
+
+def ensure_full_schedule(conn: sqlite3.Connection, time: str, *, enabled: bool, user: str) -> bool:
+    """Zeitplan für den Gesamtlauf anlegen, falls es noch keinen gibt.
+
+    Für den Umzug der täglichen Windows-Aufgabe ins Portal. Gibt ``True`` zurück,
+    wenn ein Zeitplan angelegt wurde.
+    """
+    if not _valid_time(time):
+        raise PortalError(f"Uhrzeit {time!r} ungültig, erwartet HH:MM")
+    if conn.execute("SELECT 1 FROM schedules WHERE area_id IS NULL").fetchone():
+        return False
+    stamp = now()
+    conn.execute(
+        "INSERT INTO schedules (area_id, time, weekdays, enabled, created_at, updated_at, "
+        "updated_by) VALUES (NULL, ?, 127, ?, ?, ?, ?)",
+        (time, int(enabled), stamp, stamp, user),
+    )
+    conn.execute(
+        "INSERT INTO audit (at, user, area_id, action, details) VALUES (?, ?, NULL, ?, ?)",
+        (
+            stamp,
+            user,
+            "schedule.create",
+            json.dumps(
+                {"target": "Gesamtlauf", "time": time, "enabled": enabled}, ensure_ascii=False
+            ),
+        ),
+    )
+    return True
+
+
+def _valid_time(value: str) -> bool:
+    try:
+        datetime.strptime(value, "%H:%M")
+    except ValueError:
+        return False
+    return len(value) == 5

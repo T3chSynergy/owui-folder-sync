@@ -12,7 +12,8 @@ Dem Befehl stehen diese Umgebungsvariablen zur Verfügung:
 | ``OWUI_SYNC_PHASE`` | ``before`` oder ``after`` |
 | ``OWUI_SYNC_ENTRY`` | Name des Eintrags bzw. Bereichs |
 | ``OWUI_SYNC_PATH`` | konfigurierter Ordner |
-| ``OWUI_SYNC_STATUS`` | nur ``after``: ``ok``, ``warnings``, ``failed``, ``blocked``, ``skipped`` |
+| ``OWUI_SYNC_STATUS`` | nur ``after``: ``ok``, ``warnings``, ``failed``, ``blocked``, |
+| | ``skipped`` oder ``cancelled`` |
 """
 
 from __future__ import annotations

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
 import sys
 import threading
 from collections.abc import Iterator
 from contextlib import redirect_stdout
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +22,20 @@ import pytest
 import yaml
 
 from owui_folder_sync import cli, portal
-from owui_folder_sync.config import Mode, Source, SyncSettings, merge_sources, parse_config
+from owui_folder_sync.alerts import EventId, RecordingAlerter
+from owui_folder_sync.config import (
+    Mode,
+    Source,
+    SyncSettings,
+    load_config,
+    merge_sources,
+    parse_config,
+)
 from owui_folder_sync.exitcodes import ExitCode
+from owui_folder_sync.jobqueue import process_queue
+from owui_folder_sync.runner import Runner
 from owui_folder_sync.runtime import API_KEY_ENV, RunLock
+from owui_folder_sync.watchdog import check_scheduler
 from tests.windows.mock_openwebui import serve
 
 KEY = "sk-mock-test"
@@ -380,6 +393,146 @@ def test_init_db_rejects_newer_schema(env: Env) -> None:
         conn.execute("PRAGMA user_version = 99")
     code, _ = _run(env.config, "portal", "init-db")
     assert code == ExitCode.ABORTED
+
+
+def test_queue_full_run_from_schedule(env: Env, mock_url: str) -> None:
+    env.write("A/x.md")
+    env.write("B/y.md")
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.add_area(name="B", path=str(env.share / "B"), mode="folder")
+    with env.conn() as conn:
+        for _ in range(2):  # zweiter Gesamtlauf wird mit erledigt
+            conn.execute(
+                "INSERT INTO jobs (area_id, trigger, requested_by, requested_at) "
+                "VALUES (NULL, 'scheduled', 'Zeitplan', ?)",
+                (portal.now(),),
+            )
+    env.queue(a)
+
+    code, out = _run(env.config, "run", "--queued", "--wait", "0")
+    assert code == ExitCode.OK, out
+    assert _files(mock_url) == {"A": ["x.md"], "B": ["y.md"]}
+    with env.conn() as conn:
+        jobs = conn.execute("SELECT area_id, status, run_id FROM jobs ORDER BY id").fetchall()
+        assert [j["status"] for j in jobs] == ["done", "done", "done"]
+        full = conn.execute("SELECT * FROM runs WHERE id = ?", (jobs[0]["run_id"],)).fetchone()
+        manual = conn.execute("SELECT * FROM runs WHERE id = ?", (jobs[2]["run_id"],)).fetchone()
+    assert (full["trigger"], full["selection"]) == ("scheduled", None)
+    assert (manual["trigger"], manual["selection"]) == ("manual", "A")
+
+
+def test_cancel_running_job(env: Env, mock_url: str, tmp_path: Path) -> None:
+    env.write("T/Netz/a.md")
+    env.write("T/Server/b.md")
+    marker = tmp_path / "after.txt"
+    a = env.add_area(
+        name="T – {subfolder}",
+        path=str(env.share / "T"),
+        mode="subfolders",
+        hook_after=_py(
+            f"import os; open({str(marker)!r}, 'w').write(os.environ['OWUI_SYNC_STATUS'])"
+        ),
+    )
+    env.queue(a)
+    config = load_config(env.config)
+
+    def make_runner() -> Runner:
+        # Abbruch kommt, während der Auftrag läuft (Klick im Portal)
+        with env.conn() as conn:
+            conn.execute("UPDATE jobs SET status = 'cancelling' WHERE status = 'running'")
+        return Runner(config, RecordingAlerter())
+
+    assert process_queue(config, make_runner, wait=0) == ExitCode.ABORTED
+    # Sammlungen sind angelegt, aber keine Datei hochgeladen
+    assert _files(mock_url) == {"T – Netz": [], "T – Server": []}
+    assert marker.read_text() == "cancelled"
+    with env.conn() as conn:
+        job = conn.execute("SELECT status, pid, run_id FROM jobs").fetchone()
+        run = conn.execute("SELECT aborted FROM runs WHERE id = ?", (job["run_id"],)).fetchone()
+    assert job["status"] == "cancelled"
+    assert job["pid"] == os.getpid()
+    assert "Abgebrochen" in run["aborted"]
+
+
+def test_migration_from_schema_1_keeps_jobs(env: Env) -> None:
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    with env.conn() as conn:
+        conn.executescript(
+            """
+            DROP TABLE jobs; DROP TABLE schedules; DROP TABLE meta;
+            CREATE TABLE jobs (
+                id INTEGER PRIMARY KEY,
+                area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+                requested_by TEXT NOT NULL, requested_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued', started_at TEXT, finished_at TEXT,
+                run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL, message TEXT);
+            CREATE INDEX jobs_status ON jobs (status, id);
+            PRAGMA user_version = 1;
+            """
+        )
+        conn.execute(
+            "INSERT INTO jobs (area_id, requested_by, requested_at, status) "
+            "VALUES (?, 'x', '2026-01-01T00:00:00+00:00', 'done')",
+            (a,),
+        )
+    code, out = _run(env.config, "portal", "init-db")
+    assert code == ExitCode.OK, out
+    assert "Schema-Version 2" in out
+    with env.conn() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == portal.SCHEMA_VERSION
+        row = conn.execute("SELECT area_id, trigger, status FROM jobs").fetchone()
+        assert tuple(row) == (a, "manual", "done")
+        conn.execute(
+            "INSERT INTO jobs (area_id, requested_by, requested_at) VALUES (NULL, 'z', ?)",
+            (portal.now(),),
+        )
+        assert conn.execute("SELECT COUNT(*) FROM schedules").fetchone()[0] == 0
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_ensure_schedule_and_watchdog(env: Env) -> None:
+    alerts = RecordingAlerter()
+    config = load_config(env.config)
+    assert check_scheduler(config, alerts) == (ExitCode.OK, [])
+
+    code, out = _run(env.config, "portal", "ensure-schedule", "--time", "02:30")
+    assert code == ExitCode.OK, out
+    assert "angelegt" in out
+    code, out = _run(env.config, "portal", "ensure-schedule", "--time", "05:00")
+    assert "nichts geändert" in out
+    code, _ = _run(env.config, "portal", "ensure-schedule", "--time", "25:00")
+    assert code == ExitCode.ABORTED
+    with env.conn() as conn:
+        rows = conn.execute("SELECT area_id, time, enabled FROM schedules").fetchall()
+        assert [tuple(r) for r in rows] == [(None, "02:30", 1)]
+        assert conn.execute("SELECT action FROM audit").fetchone()[0] == "schedule.create"
+
+    # Zeitplan aktiv, aber die Zeitsteuerung hat sich nie gemeldet
+    code, problems = check_scheduler(config, alerts)
+    assert code == ExitCode.PARTIAL_FAILURE
+    assert "noch nie gemeldet" in problems[0]
+    assert alerts.alerts[-1].event_id == EventId.SCHEDULER_PROBLEM
+
+    now = datetime.now(UTC)
+    with env.conn() as conn:
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (portal.HEARTBEAT_KEY, (now - timedelta(minutes=5)).isoformat()),
+        )
+    assert check_scheduler(config, alerts, now=now) == (ExitCode.OK, [])
+    code, problems = check_scheduler(config, alerts, now=now + timedelta(minutes=20))
+    assert "nicht gemeldet" in problems[0]
+
+    # Auftrag hängt
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    with env.conn() as conn:
+        conn.execute(
+            "INSERT INTO jobs (area_id, requested_by, requested_at) VALUES (NULL, 'z', ?)",
+            ((now - timedelta(minutes=45)).isoformat(),),
+        )
+    code, problems = check_scheduler(config, alerts, now=now)
+    assert code == ExitCode.PARTIAL_FAILURE
+    assert "Sofort" in problems[0]
 
 
 # --------------------------------------------------------------------------- #
