@@ -22,6 +22,28 @@ Im Beispiel heißen die Dinge so (bitte durch eure Namen ersetzen):
 | Test-Server / Portal-Name | `owui-test.firma.local` |
 | Test-Ordner | `\\fs01\Test\Handbuch`, `\\fs01\Test\Technik` |
 
+## Voraussetzungen auf dem Test-Server
+
+- Windows Server 2016 oder neuer in der Domäne, Windows PowerShell 5.1
+  (vorinstalliert).
+- **Python muss nicht installiert sein.** `Install-OwuiFolderSync.ps1` (Schritt 3)
+  holt den Paketmanager uv, installiert damit ein eigenes Python 3.14 nach
+  `C:\Program Files\owui-folder-sync\python` und die Pakete in eine eigene
+  Umgebung (`...\venv`). Ein schon vorhandenes Python auf dem Server wird nicht
+  benutzt und nicht verändert.
+- Dafür braucht der Server **während der Installation Internetzugang** zu
+  `github.com` und `objects.githubusercontent.com` (uv und Python) sowie
+  `pypi.org` und `files.pythonhosted.org` (Pakete). Über einen Proxy vorher in
+  derselben PowerShell `$env:HTTPS_PROXY = 'http://proxy:8080'` setzen. Im
+  Betrieb braucht der Sync nur noch Open WebUI.
+- Für das Portal (Schritt 7) zusätzlich das
+  [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0),
+  siehe dort.
+- Der Server erreicht die Test-Instanz von Open WebUI per HTTPS.
+
+Details und der Weg ohne github.com (`-UvZip`):
+[installation-windows.md, „Voraussetzungen“](installation-windows.md#voraussetzungen).
+
 ## Überblick
 
 | Schritt | Wer | Was |
@@ -87,7 +109,9 @@ $cred = Get-Credential 'FIRMA\svc-owui-sync'
 .\Install-OwuiFolderSync.ps1 -ServiceAccountCredential $cred
 ```
 
-Das Skript gibt dem Konto „Anmelden als Batchauftrag“ und Rechte auf
+Das Skript installiert uv, Python und die Pakete (siehe Voraussetzungen; das
+dauert beim ersten Mal ein paar Minuten). Es gibt dem Konto „Anmelden als
+Batchauftrag“ und Rechte auf
 `C:\ProgramData\owui-folder-sync` (Ändern, `config.yaml` nur Lesen). Dann legt es
 zwei Aufgaben unter dem Konto an: „Synchronisation“ (täglich, noch
 ausgeschaltet) und „Probelauf“. Die Warnung zum Konto mit Kennwort ist hier
