@@ -36,6 +36,7 @@ button.secondary { background: #fff; color: var(--accent); }
 button.danger { background: var(--bad); border-color: var(--bad); }
 button[disabled] { opacity: .5; cursor: not-allowed; }
 form.inline { display: inline; }
+label.inline-check { display: inline-block; margin-right: 1em; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
 .cols.three { grid-template-columns: 1fr 1fr 1fr; }
 .small { font-size: .88em; color: var(--muted); }
@@ -49,7 +50,7 @@ dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; }
 .status { font-weight: 600; }
 .s-ok, .j-done, .x-0 { color: var(--ok); }
-.s-warnings, .j-warnings, .s-orphaned, .x-1, .j-queued, .j-running { color: var(--warn); }
+.s-warnings, .j-warnings, .s-orphaned, .x-1, .j-queued, .j-running, .j-cancelling, .j-cancelled { color: var(--warn); }
 .s-failed, .s-blocked, .j-failed, .j-blocked, .j-aborted, .x-2, .x-3 { color: var(--bad); }
 @media (max-width: 760px) { .cols, .cols.three { grid-template-columns: 1fr; } }
 dl.audit { display: grid; grid-template-columns: max-content 1fr; gap: .1rem .75rem; margin: 0; font-size: .88em; }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
@@ -94,6 +95,8 @@ class Report:
     """Name des Eintrags (klein) → ID des Bereichs im Portal."""
     run_id: int | None = None
     """ID im Verlauf des Portals (nur bei echten Läufen mit Portal)."""
+    cancelled: bool = False
+    """Im Portal abgebrochen; die restlichen Sammlungen wurden ausgelassen."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,7 @@ class Runner:
         self.today = (today or date.today()).isoformat()
         self.transport = transport
         self.state_dir = runtime.state_dir(config)
+        self._cancel: Callable[[], bool] | None = None
 
     def _alert(
         self, severity: Severity, event: EventId, message: str, collection: str | None = None
@@ -135,9 +139,20 @@ class Runner:
 
     # ------------------------------------------------------------------ #
 
-    def run(self, options: Options, *, hold_lock: bool = True) -> Report:
-        """Lauf ausführen. ``hold_lock=False``, wenn der Aufrufer die Sperre schon hält."""
+    def run(
+        self,
+        options: Options,
+        *,
+        hold_lock: bool = True,
+        cancel: Callable[[], bool] | None = None,
+    ) -> Report:
+        """Lauf ausführen. ``hold_lock=False``, wenn der Aufrufer die Sperre schon hält.
+
+        ``cancel`` wird vor jeder Sammlung gefragt; liefert es ``True``, endet der
+        Lauf sauber nach der aktuellen Sammlung (Abbrechen im Portal).
+        """
         report = Report(dry_run=options.dry_run)
+        self._cancel = cancel
         run_id = self._start_history(options)
         try:
             if options.dry_run or not hold_lock:
@@ -399,14 +414,27 @@ class Runner:
                 state.save(state_file)
 
             self._log_plan_notes(plan, discovery, options)
-            for action in plan.collections:
-                report.collections.append(self._sync_one(action, oikb, options))
+            self._sync_all(plan, oikb, options, report)
             if not options.dry_run:
                 state.save(state_file)
 
             for e in report.entries:
                 self._entry_status(e, report)
+                if report.cancelled and e.status == "ok":
+                    e.status = "cancelled"
             self._hooks_after(report.entries, options)
+            if report.cancelled:
+                report.aborted = "Abgebrochen (im Portal angefordert)"
+
+    def _sync_all(
+        self, plan: ReconcilePlan, oikb: OikbClient, options: Options, report: Report
+    ) -> None:
+        for action in plan.collections:
+            if self._cancel is not None and self._cancel():
+                report.cancelled = True
+                log.warning("Lauf abgebrochen (im Portal angefordert)")
+                return
+            report.collections.append(self._sync_one(action, oikb, options))
 
     def _log_plan_notes(self, plan: ReconcilePlan, discovery: Discovery, options: Options) -> None:
         for name in plan.groups.to_create:

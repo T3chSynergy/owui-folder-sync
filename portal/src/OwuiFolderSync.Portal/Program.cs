@@ -19,7 +19,10 @@ builder.Services.AddSingleton<IGroupDirectory, WindowsGroupDirectory>();
 builder.Services.AddSingleton<AccessService>();
 builder.Services.AddSingleton<AreaValidator>();
 builder.Services.AddSingleton<ISubfolderScanner, SubfolderScanner>();
-builder.Services.AddSingleton<ITaskStarter, SchtasksStarter>();
+builder.Services.AddSingleton<ISyncLauncher, ProcessLauncher>();
+// Zeitsteuerung und Ausführung im App-Pool (siehe docs/portal.md, "Dauerbetrieb im IIS").
+builder.Services.AddSingleton<Scheduler>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Scheduler>());
 builder.Services.AddSingleton<ISyncCli, SyncCli>();
 builder.Services.AddSingleton<IAuthorizationHandler, AdminHandler>();
 

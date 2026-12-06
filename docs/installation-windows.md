@@ -343,8 +343,10 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
 
 ## Self-Service-Portal (optional)
 
-Das Portal (Bereiche im Browser pflegen, Sofort-Replikation) wird nach diesen
-Schritten mit `Install-OwuiPortal.ps1` installiert. Voraussetzungen, SPN,
+Das Portal (Bereiche im Browser pflegen, Sofort-Replikation, Zeitpläne) wird
+nach diesen Schritten mit `Install-OwuiPortal.ps1` installiert. Mit dem Portal
+startet dessen Zeitsteuerung im App-Pool die Läufe; das Skript übernimmt die
+Uhrzeit der täglichen Aufgabe als Zeitplan und schaltet die Aufgabe aus. Voraussetzungen, SPN,
 Start mit normalem Dienstkonto und Umstieg auf gMSA: [portal.md](portal.md).
 
 **Test-Server ohne gMSA:** Schritt für Schritt mit einem normalen Dienstkonto in

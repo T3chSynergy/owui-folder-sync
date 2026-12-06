@@ -87,12 +87,15 @@ Entscheidungen:
   neu hochgeladen. `plan` zeigt vorher genau, was sich ändert.
 - **Dateitypen** als Positivliste und ein **Größenlimit** (Vorgabe 1 GB), beides
   global und je Eintrag einstellbar.
-- **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA.
+- **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA, mit
+  Portal über dessen Zeitpläne.
 - **Self-Service-Portal** (optional, ASP.NET Core im IIS mit Windows-Anmeldung):
   Admins legen Bereiche an und ordnen Windows-Gruppen zu; die Fachbereiche
   schalten Unterordner an und aus, pflegen Dateitypen und Ausschlussliste und
-  stoßen eine Sofort-Replikation an. Mit Verlauf, Änderungsprotokoll und
-  Befehlen vor/nach der Replikation. Siehe [docs/portal.md](docs/portal.md).
+  stoßen eine Sofort-Replikation an. Der App-Pool ist zugleich der Sync-Dienst:
+  Zeitpläne je Bereich und für den Gesamtlauf, Abbrechen laufender
+  Synchronisationen, Wächter. Mit Verlauf, Änderungsprotokoll und Befehlen
+  vor/nach der Replikation. Siehe [docs/portal.md](docs/portal.md).
 
 ## Entwicklung
 

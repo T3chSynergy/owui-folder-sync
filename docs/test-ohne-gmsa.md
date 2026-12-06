@@ -89,9 +89,9 @@ $cred = Get-Credential 'FIRMA\svc-owui-sync'
 
 Das Skript gibt dem Konto „Anmelden als Batchauftrag“ und Rechte auf
 `C:\ProgramData\owui-folder-sync` (Ändern, `config.yaml` nur Lesen). Dann legt es
-drei Aufgaben unter dem Konto an: „Synchronisation“ (täglich, noch
-ausgeschaltet), „Probelauf“ und „Sofort“ (für das Portal, das Konto darf sie
-selbst starten). Die Warnung zum Konto mit Kennwort ist hier erwartet.
+zwei Aufgaben unter dem Konto an: „Synchronisation“ (täglich, noch
+ausgeschaltet) und „Probelauf“. Die Warnung zum Konto mit Kennwort ist hier
+erwartet.
 
 `$cred` in derselben PowerShell offen lassen, die Schritte 5 und 7 brauchen es
 wieder.
@@ -167,10 +167,19 @@ Ohne Zertifikat, nur für einen ersten Test: statt `-CertificateThumbprint` den
 Schalter `-AllowHttp` angeben (Port 80).
 
 Das Skript richtet den App-Pool `owui-folder-sync-portal` unter
-`FIRMA\svc-owui-sync` ein (Kennwort im App-Pool, Benutzerprofil wird geladen),
-dazu die Website mit nur Windows-Authentifizierung. Es schreibt
-`appsettings.Production.json`, ergänzt `config.yaml` um den Abschnitt `portal`
-und legt `portal.db` an. Am Ende ruft es die Seite einmal auf.
+`FIRMA\svc-owui-sync` ein (Kennwort im App-Pool, Benutzerprofil wird geladen)
+und stellt ihn auf **Dauerbetrieb** (startet mit dem IIS, kein
+Leerlauf-Timeout, kein Recycling nach Zeit, Anwendungsinitialisierung). Der
+App-Pool ist ab jetzt auch der Sync-Dienst: Er führt die Zeitpläne aus und
+startet die Synchronisation. Dazu die Website mit nur Windows-Authentifizierung.
+Es schreibt `appsettings.Production.json`, ergänzt `config.yaml` um den
+Abschnitt `portal` und legt `portal.db` an.
+
+Die Uhrzeit der täglichen Aufgabe „Synchronisation“ übernimmt es als Zeitplan
+„Gesamtlauf“ und schaltet die Aufgabe aus. Da sie im Test noch aus war, ist
+auch der Zeitplan zunächst aus. Dazu kommt die Aufgabe „Ueberwachung“, die
+stündlich prüft, ob die Zeitsteuerung läuft (Ereignis 2010). Am Ende ruft das
+Skript die Seite einmal auf.
 
 ## 8. SPN für Kerberos
 
@@ -194,7 +203,9 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
 ## 9. Portal testen
 
 1. **Als Admin** (Mitglied von `OWUI-Sync-Admins`) `https://owui-test.firma.local`
-   öffnen. Oben stehen „Verlauf“, „Protokoll“ und „Neuer Bereich“.
+   öffnen. Oben stehen „Zeitpläne“, „Verlauf“, „Protokoll“ und „Neuer Bereich“.
+   Unter „Zeitpläne“ muss das letzte Lebenszeichen der Zeitsteuerung wenige
+   Sekunden alt sein.
 2. **Bereich anlegen:** Name (z. B. `Technik – {subfolder}`), Ordner
    `\\fs01\Test\Technik`, Modus „Unterordner“, Bearbeiter `FIRMA\Test-Pflege`,
    Lesegruppe in Open WebUI. Optional einen Befehl danach, z. B.
@@ -207,9 +218,20 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
 4. **„Jetzt replizieren“:** Nach kurzer Zeit steht die Sofort-Replikation auf
    „fertig“ (Seite neu laden). In Open WebUI sind die Sammlungen da, die
    ausgeschaltete fehlt bzw. ist als verwaist markiert.
-5. **Verlauf und Protokoll** (als Admin): Lauf mit Auslöser „Sofort-Replikation“
-   und dem Benutzer, im Protokoll die Änderungen des Bearbeiters.
-6. Ein Konto ohne passende Gruppe sieht keine Bereiche.
+5. **Abbrechen:** Unter „Zeitpläne“ „Gesamtlauf jetzt starten“ und gleich
+   danach in der Warteschlange „Abbrechen“. Der Auftrag endet nach der
+   Sammlung, die gerade läuft, mit „abgebrochen (im Portal)“.
+6. **Zeitplan:** Als Admin einen Zeitplan für den Bereich anlegen, zwei Minuten
+   in der Zukunft. Zum Termin erscheint ein Auftrag mit Auslöser „Zeitplan“ und
+   wird abgearbeitet. Danach den Zeitplan „Gesamtlauf“ auf die gewünschte
+   Uhrzeit stellen und einschalten.
+7. **Recycling:** Einen Gesamtlauf starten und, während er läuft, im
+   IIS-Manager den App-Pool recyceln. Der Lauf läuft weiter und endet mit
+   „fertig“; das Lebenszeichen unter „Zeitpläne“ ist danach wieder aktuell.
+8. **Verlauf und Protokoll** (als Admin): Läufe mit Auslöser
+   „Sofort-Replikation“ bzw. „Zeitplan“ und dem Benutzer, im Protokoll die
+   Änderungen des Bearbeiters, Abbrüche und Zeitpläne.
+9. Ein Konto ohne passende Gruppe sieht keine Bereiche.
 
 ## Fehlersuche
 
@@ -220,12 +242,14 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
 | Browser fragt nach Kennwort | Name nicht in der Zone „Lokales Intranet“, oder SPN doppelt bzw. auf dem falschen Konto (`setspn -Q`). |
 | Admin-Menü fehlt | Konto nicht in `OWUI-Sync-Admins` oder seit der Aufnahme nicht neu angemeldet. Gruppenname in `appsettings.Production.json` prüfen. |
 | „Ordner nicht gefunden oder nicht erreichbar“ | Dienstkonto hat keine Leserechte auf dem Ordner (Schritt 2). |
-| Sofort-Replikation bleibt auf „wartet“ | Aufgabe `\owui-folder-sync\Sofort` in der Aufgabenplanung prüfen (letztes Ergebnis). `logs\letzter-queued.txt` ansehen. |
+| Sofort-Replikation bleibt auf „wartet“ | Unter „Zeitpläne“ das Lebenszeichen prüfen. Ist es alt, läuft der App-Pool nicht (Kennwort, Ereignisprotokoll „Anwendung“). Sonst `logs\letzter-queued.txt` ansehen; dort steht, warum der Sync nicht startet. |
+| Zeitplan löst nicht aus | Zeitplan und Bereich eingeschaltet? Zeiten sind Ortszeit des Servers. Ein Termin vor dem Anlegen oder Ändern des Zeitplans wird nicht nachgeholt. |
 | Aufgaben starten nicht, `0x80070569` | „Anmelden als Batchauftrag“ wird per GPO überschrieben: Konto oder Lesegruppe in der GPO ergänzen. |
 
 ## Kennwort ändern
 
-Das Kennwort steckt in den drei Aufgaben und im App-Pool. Nach einer Änderung
+Das Kennwort steckt in den Aufgaben (Synchronisation, Probelauf, Ueberwachung)
+und im App-Pool. Nach einer Änderung
 beide Installationsskripte mit dem neuen Kennwort erneut ausführen:
 
 ```powershell

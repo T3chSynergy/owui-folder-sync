@@ -11,7 +11,7 @@ public sealed class DetailModel(
     AccessService access,
     AreaValidator validator,
     ISubfolderScanner scanner,
-    ITaskStarter tasks,
+    Scheduler scheduler,
     ISyncCli cli,
     IOptions<PortalOptions> options,
     ILogger<DetailModel> log) : PageModel
@@ -21,6 +21,7 @@ public sealed class DetailModel(
     public List<CollectionInfo> Collections { get; private set; } = [];
     public List<AreaRun> History { get; private set; } = [];
     public List<Job> Jobs { get; private set; } = [];
+    public List<Schedule> Schedules { get; private set; } = [];
     public List<AuditEntry> Audit { get; private set; } = [];
     public bool IsAdmin { get; private set; }
     public bool PreviewAvailable => cli.Available;
@@ -68,6 +69,7 @@ public sealed class DetailModel(
         Collections = store.Collections(id);
         History = store.AreaHistory(id, 20);
         Jobs = store.Jobs(id, 10);
+        Schedules = store.SchedulesFor(id);
         Audit = store.AuditLog(id, 20);
         return null;
     }
@@ -124,7 +126,7 @@ public sealed class DetailModel(
         return RedirectToPage(new { id });
     }
 
-    public async Task<IActionResult> OnPostRunAsync(long id, CancellationToken ct)
+    public IActionResult OnPostRun(long id)
     {
         if (Load(id) is { } result)
         {
@@ -141,16 +143,35 @@ public sealed class DetailModel(
             TempData["Error"] = refused;
             return RedirectToPage(new { id });
         }
-        var started = await tasks.StartAsync(ct);
-        if (started.Ok)
+        scheduler.Wake();
+        TempData["Message"] = "Replikation angestoßen. Der Status aktualisiert sich beim Neuladen der Seite.";
+        return RedirectToPage(new { id });
+    }
+
+    /// <summary>Laufenden oder wartenden Auftrag dieses Bereichs abbrechen.</summary>
+    public IActionResult OnPostCancel(long id, long jobId)
+    {
+        if (Load(id) is { } result)
         {
-            TempData["Message"] = "Replikation angestoßen. Der Status aktualisiert sich beim Neuladen der Seite.";
+            return result;
+        }
+        var job = store.GetJob(jobId);
+        if (job is null || job.AreaId != id)
+        {
+            return NotFound();
+        }
+        var refused = store.RequestCancel(jobId, UserName);
+        if (refused is null)
+        {
+            log.LogInformation("Abbruch von Auftrag {Job} angefordert von {User}", jobId, UserName);
+            scheduler.Wake();
+            TempData["Message"] = job.Status == JobStatuses.Queued
+                ? "Der wartende Auftrag wurde abgebrochen."
+                : "Abbruch angefordert. Der Lauf endet nach der Wissenssammlung, die gerade bearbeitet wird.";
         }
         else
         {
-            log.LogWarning("Aufgabe für Sofort-Replikation nicht gestartet: {Output}", started.Output);
-            TempData["Error"] = "Der Auftrag steht in der Warteschlange, die Aufgabe ließ sich aber nicht starten. " +
-                                "Er wird beim nächsten Start abgearbeitet. " + started.Output;
+            TempData["Error"] = refused;
         }
         return RedirectToPage(new { id });
     }

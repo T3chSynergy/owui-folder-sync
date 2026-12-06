@@ -32,12 +32,12 @@
     8. Geplante Aufgaben unter dem gMSA anlegen:
          \owui-folder-sync\Synchronisation  täglich, owui-folder-sync run
          \owui-folder-sync\Probelauf        ohne Zeitplan, owui-folder-sync plan
-         \owui-folder-sync\Sofort           ohne Zeitplan, owui-folder-sync run --queued
-                                           (Sofort-Replikationen aus dem Portal; das
-                                           Dienstkonto darf sie selbst starten)
        Die tägliche Aufgabe wird beim ersten Anlegen DEAKTIVIERT angelegt und
        erst mit -EnableTask (nach der Abnahme) eingeschaltet. Bei einem Update
-       bleibt ihr Zustand (aktiv/inaktiv) erhalten.
+       bleibt ihr Zustand (aktiv/inaktiv) erhalten. Mit dem Portal übernimmt
+       dessen Zeitsteuerung den täglichen Lauf (Install-OwuiPortal.ps1 schaltet
+       die Aufgabe dann aus). Die Aufgabe "Sofort" früherer Versionen wird
+       entfernt; Aufträge aus dem Portal startet das Portal selbst.
 
     Den API-Key speichert danach Set-OwuiApiKey.ps1.
 
@@ -358,19 +358,10 @@ Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.PlanTaskName 
     -Description 'owui-folder-sync: Probelauf (owui-folder-sync plan), ändert nichts. Ausgabe in logs\letzter-plan.txt'
 Write-OwuiOk "$($defaults.TaskPath)$($defaults.PlanTaskName): manuell starten"
 
-# Sofort-Replikation aus dem Portal: arbeitet die Warteschlange in portal.db ab.
-# "Queue": Wird die Aufgabe gestartet, während sie läuft, startet sie danach noch
-# einmal und erfasst so auch Aufträge, die während des Laufs dazugekommen sind.
-$queueSettings = New-ScheduledTaskSettingsSet -MultipleInstances Queue `
-    -ExecutionTimeLimit (New-TimeSpan -Hours 12) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-OwuiTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -Account $svc `
-    -Action (New-WrapperAction 'queued') -Settings $queueSettings `
-    -Description 'owui-folder-sync: Sofort-Replikationen aus dem Portal (owui-folder-sync run --queued)'
-if (Grant-OwuiTaskStart -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -Sid $svc.Sid) {
-    Write-OwuiOk "$($defaults.TaskPath)$($defaults.QueueTaskName): vom Portal gestartet; Dienstkonto darf sie starten"
-}
-else {
-    Write-OwuiOk "$($defaults.TaskPath)$($defaults.QueueTaskName): vom Portal gestartet"
+# Aufgabe "Sofort" früherer Versionen: Aufträge aus dem Portal startet jetzt das Portal selbst.
+if (Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTaskName -Confirm:$false
+    Write-OwuiOk "$($defaults.TaskPath)$($defaults.QueueTaskName): entfernt (startet jetzt das Portal)"
 }
 
 # Zusammenfassung -------------------------------------------------------------

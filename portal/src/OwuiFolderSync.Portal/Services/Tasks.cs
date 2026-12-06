@@ -5,30 +5,6 @@ namespace OwuiFolderSync.Portal.Services;
 
 public sealed record CommandResult(bool Ok, int ExitCode, string Output);
 
-/// <summary>Startet die geplante Aufgabe für Sofort-Replikationen.</summary>
-public interface ITaskStarter
-{
-    Task<CommandResult> StartAsync(CancellationToken ct);
-}
-
-/// <summary>
-/// Über schtasks.exe. Die Aufgabe läuft unter dem Dienstkonto und arbeitet alle offenen
-/// Aufträge ab ("run --queued"); ihr Mehrfachstart-Verhalten ist "in Warteschlange".
-/// </summary>
-public sealed class SchtasksStarter(IOptions<PortalOptions> options, ILogger<SchtasksStarter> log) : ITaskStarter
-{
-    public async Task<CommandResult> StartAsync(CancellationToken ct)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            log.LogWarning("Nicht unter Windows: Aufgabe wird nicht gestartet, der Auftrag bleibt in der Warteschlange");
-            return new CommandResult(false, -1, "Aufgabenplanung gibt es nur unter Windows.");
-        }
-        var schtasks = Path.Combine(Environment.SystemDirectory, "schtasks.exe");
-        return await Processes.RunAsync(schtasks, ["/Run", "/TN", options.Value.ImmediateTask], TimeSpan.FromSeconds(30), ct);
-    }
-}
-
 /// <summary>Ruft owui-folder-sync für Vorschau ("plan") und Prüfung ("validate") auf.</summary>
 public interface ISyncCli
 {

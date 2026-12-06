@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Wird von den geplanten Aufgaben "\owui-folder-sync\Synchronisation",
-    "\owui-folder-sync\Probelauf" und "\owui-folder-sync\Sofort" aufgerufen
+    "\owui-folder-sync\Probelauf" und "\owui-folder-sync\Ueberwachung" aufgerufen
     (unter dem Dienstkonto). Der Wrapper
 
     - setzt Python auf UTF-8 (sonst scheitern Umlaute und Sonderzeichen in der
@@ -20,8 +20,9 @@
     eigenen Konto (ohne Zugriff auf den API-Key des gMSA).
 
 .PARAMETER Command
-    validate, plan, run oder queued (= run --queued: Sofort-Replikationen aus
-    dem Portal abarbeiten).
+    validate, plan, run, queued (= run --queued: Aufträge aus dem Portal
+    abarbeiten) oder check (= portal check-scheduler: Wächter für die
+    Zeitsteuerung im Portal).
 
 .PARAMETER Arguments
     Weitere Argumente, z. B. @('--source', 'Vertrieb – Handbuch').
@@ -29,7 +30,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('validate', 'plan', 'run', 'queued')]
+    [ValidateSet('validate', 'plan', 'run', 'queued', 'check')]
     [string] $Command,
 
     [string[]] $Arguments = @(),
@@ -70,7 +71,11 @@ try {
     }
 
     # Argumente für Start-Process quoten (Namen mit Leerzeichen bei --source).
-    $cliArgs = if ($Command -eq 'queued') { @('run', '--queued') + $Arguments } else { @($Command) + $Arguments }
+    $cliArgs = switch ($Command) {
+        'queued' { @('run', '--queued') + $Arguments }
+        'check' { @('portal', 'check-scheduler') + $Arguments }
+        default { @($Command) + $Arguments }
+    }
     $quoted = foreach ($a in $cliArgs) {
         if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a }
     }

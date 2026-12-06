@@ -1,16 +1,20 @@
-"""Sofort-Replikationen aus dem Portal abarbeiten (``run --queued``).
+"""Aufträge aus dem Portal abarbeiten (``run --queued``).
 
-Das Portal legt je Klick einen Auftrag in ``portal.db`` an und startet die
-geplante Aufgabe „Sofort“. Diese ruft ``owui-folder-sync run --queued`` auf:
+Das Portal legt je Klick („Jetzt replizieren“) und je fälligem Zeitplan einen
+Auftrag in ``portal.db`` an und startet die geplante Aufgabe „Sofort“. Diese ruft
+``owui-folder-sync run --queued`` auf, als eigener Prozess unter dem Dienstkonto
+(ein Recycling des App-Pools bricht den Lauf also nicht ab):
 
 1. Sperre holen; läuft gerade ein anderer Lauf, bis ``wait`` Sekunden warten.
 2. Aufträge, die noch als „läuft“ stehen (Absturz), als abgebrochen markieren.
-3. Offene Aufträge der Reihe nach je Bereich ausführen, Ergebnis zurückschreiben.
+3. Offene Aufträge der Reihe nach ausführen (je Bereich oder als Gesamtlauf über
+   alle Einträge und Bereiche), Ergebnis zurückschreiben.
    Aufträge, die währenddessen dazukommen, werden im selben Aufruf mit erledigt.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
 from collections.abc import Callable
@@ -26,6 +30,8 @@ POLL_SECONDS = 15.0
 
 
 def job_status(report: Report) -> str:
+    if report.cancelled:
+        return portal.JobStatus.CANCELLED
     if report.aborted:
         return portal.JobStatus.ABORTED
     if any(c.status is Status.BLOCKED for c in report.collections):
@@ -81,18 +87,21 @@ def process_queue(
         while True:
             with portal.connect(db) as conn:
                 job = portal.claim_next_job(conn)
-                name = portal.area_name(conn, job.area_id) if job else None
+                name = portal.area_name(conn, job.area_id) if job and job.area_id else None
             if job is None:
                 break
-            if name is None:
+            if job.area_id is not None and name is None:
                 with portal.connect(db) as conn:
                     portal.finish_job(
                         conn, job, portal.JobStatus.ABORTED, None, "Bereich gibt es nicht mehr"
                     )
                 continue
-            log.info("Sofort-Replikation für %r, angefordert von %s", name, job.requested_by)
+            what = f"Bereich {name!r}" if name else "Gesamtlauf"
+            log.info("Auftrag %d: %s, angefordert von %s", job.id, what, job.requested_by)
             report = make_runner().run(
-                Options(dry_run=False, entry=name, trigger="manual"), hold_lock=False
+                Options(dry_run=False, entry=name, trigger=job.trigger),
+                hold_lock=False,
+                cancel=functools.partial(portal.cancel_requested, db, job),
             )
             with portal.connect(db) as conn:
                 portal.finish_job(conn, job, job_status(report), report.run_id, _message(report))

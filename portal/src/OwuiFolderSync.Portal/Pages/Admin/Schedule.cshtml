@@ -1,0 +1,47 @@
+@page "/admin/zeitplan/{id:long?}"
+@model OwuiFolderSync.Portal.Pages.Admin.ScheduleModel
+@{
+    ViewData["Title"] = Model.Id is null ? "Neuer Zeitplan" : "Zeitplan ändern";
+    var f = Model.Form;
+}
+<p class="crumbs"><a asp-page="/Admin/Schedules">Zeitpläne</a> /</p>
+<h1>@ViewData["Title"]</h1>
+@if (Model.Errors.Count > 0) { <p class="flash error">Bitte die markierten Angaben prüfen.</p> }
+
+<form method="post">
+<section>
+    <label asp-for="Form.AreaId">Was wird synchronisiert?</label>
+    <select asp-for="Form.AreaId">
+        <option value="">Gesamtlauf (alle Einträge und Bereiche)</option>
+        @foreach (var a in Model.Areas)
+        {
+            <option value="@a.Id" selected="@(f.AreaId == a.Id)">@a.Name@(a.Enabled ? "" : " (ausgeschaltet)")</option>
+        }
+    </select>
+    @foreach (var e in Model.ErrorsFor("AreaId")) { <p class="field-error">@e</p> }
+
+    <label asp-for="Form.Time">Uhrzeit (Ortszeit des Servers)</label>
+    <input asp-for="Form.Time" placeholder="06:00" />
+    @foreach (var e in Model.ErrorsFor("Time")) { <p class="field-error">@e</p> }
+
+    <fieldset>
+        <legend>Wochentage</legend>
+        @for (var i = 0; i < 7; i++)
+        {
+            <label class="check inline-check"><input type="checkbox" name="Form.Days" value="@i" checked="@(f.Days.Contains(i))" /> @Schedules.Days[i]</label>
+        }
+    </fieldset>
+    @foreach (var e in Model.ErrorsFor("Days")) { <p class="field-error">@e</p> }
+
+    <label class="check"><input type="checkbox" asp-for="Form.Enabled" /> Zeitplan eingeschaltet</label>
+    <p class="small">Ein Bereichs-Zeitplan synchronisiert nur diesen Bereich und markiert nichts als „verwaist“. Das übernimmt der Gesamtlauf.</p>
+    <button type="submit">Speichern</button>
+</section>
+</form>
+
+@if (Model.Id is not null)
+{
+    <form method="post" asp-page-handler="Delete" asp-route-id="@Model.Id">
+        <button type="submit" class="danger">Zeitplan löschen</button>
+    </form>
+}
