@@ -525,7 +525,8 @@ jobs:
             -DefaultDomain $env:COMPUTERNAME -AllowedFileTypes '*.md', '*.txt', '*.pdf'
 
           # Sofort-Aufgabe: Dienstkonto darf sie starten (Freigabe in der Aufgaben-DACL)
-          $sid = (New-Object Security.Principal.NTAccount $env:SVC_USER).Translate([Security.Principal.SecurityIdentifier]).Value
+          $account = New-Object Security.Principal.NTAccount $env:SVC_USER
+          $sid = $account.Translate([Security.Principal.SecurityIdentifier]).Value
           $svc = New-Object -ComObject Schedule.Service
           $svc.Connect()
           $sddl = $svc.GetFolder('\owui-folder-sync').GetTask('Sofort').GetSecurityDescriptor(4)
