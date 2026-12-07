@@ -8,7 +8,11 @@ dort ab, wo Windows es speichern muss (API-Key, App-Pool).
 
 Der Sync wird hier gleich über das Portal betrieben: Der App-Pool startet die
 Läufe, geplante Aufgaben für den Sync braucht es nicht. Der erste Test läuft
-deshalb im Portal (Schritt 8), und das Portal zeigt dort auch, was fehlt.
+deshalb im Portal (Schritt 7), und das Portal zeigt dort auch, was fehlt.
+
+Das Portal kommt als **Anwendung in eine vorhandene IIS-Website** (z. B.
+`/owui-sync`). Bindungen, Zertifikat und die übrigen Anwendungen der Site
+bleiben unverändert.
 
 Hintergründe zu den einzelnen Schritten stehen in
 [installation-windows.md](installation-windows.md) und [portal.md](portal.md).
@@ -23,7 +27,8 @@ Im Beispiel heißen die Dinge so (bitte durch eure Namen ersetzen):
 | Dienstkonto | `FIRMA\svc-owui-sync` |
 | Gruppe mit Leserechten auf den Ordnern | `FIRMA\owui-folder-sync-Lesen` |
 | Gruppe der Portal-Admins | `FIRMA\OWUI-Sync-Admins` |
-| Test-Server / Portal-Name | `owui-test.firma.local` |
+| Test-Server (IIS mit HTTPS-Site und Zertifikat) | `owui-test.firma.local`, Site `Default Web Site` |
+| Adresse des Portals | `https://owui-test.firma.local/owui-sync/` |
 | Test-Ordner | `\\fs01\Test\Handbuch`, `\\fs01\Test\Technik` |
 
 ## Voraussetzungen auf dem Test-Server
@@ -57,9 +62,8 @@ Details und der Weg ohne github.com (`-UvZip`):
 | 3 | lokaler Admin | Sync installieren (drei Skripte nacheinander) |
 | 4 | Admin | `config.yaml` für die Test-Instanz von Open WebUI |
 | 5 | lokaler Admin | API-Key speichern |
-| 6 | lokaler Admin | Portal installieren |
-| 7 | Domänen-Admin | SPN für Kerberos (für den ersten Test optional) |
-| 8 | Admin und Bearbeiter | Portal und Sync testen |
+| 6 | lokaler Admin | Portal als Anwendung in die vorhandene Website installieren |
+| 7 | Admin und Bearbeiter | Portal und Sync testen |
 
 ## 1. Dienstkonto und Gruppen
 
@@ -142,7 +146,7 @@ dieses Recht per GPO verwaltet, das Konto bzw. die Lesegruppe dort eintragen.
 **Test-Instanz** von Open WebUI und einen kleinen Test-Ordner unter `sources`
 (im Beispiel `\\fs01\Test\Handbuch`). Solange das Portal noch nicht installiert
 ist, braucht `config.yaml` mindestens einen Eintrag. `\\fs01\Test\Technik` kommt
-in Schritt 8 als Bereich über das Portal dazu und darf deshalb nicht auch in
+in Schritt 7 als Bereich über das Portal dazu und darf deshalb nicht auch in
 `config.yaml` stehen (Ordner dürfen sich nicht überschneiden). Prüfen:
 
 ```powershell
@@ -168,64 +172,54 @@ wiederholen.
 
 Voraussetzungen:
 
-- [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0)
-  installieren, **nachdem** IIS installiert ist. Ist IIS noch nicht da, das
-  Skript einmal laufen lassen (es installiert IIS und bricht dann mit dem
-  Hinweis auf das Hosting Bundle ab), dann das Hosting Bundle installieren und
-  das Skript erneut starten.
+- IIS mit der Website, in die das Portal kommt (im Beispiel `Default Web Site`
+  mit HTTPS-Bindung und Zertifikat für `owui-test.firma.local`).
+- [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0),
+  installiert **nachdem** IIS da war. Fehlt es, bricht das Skript mit einem
+  Hinweis ab.
 - Das veröffentlichte Portal: Artefakt `owui-portal` aus dem letzten
   GitHub-Actions-Lauf auf `main` herunterladen und entpacken (z. B. nach
   `C:\Install\owui-portal`), oder selbst bauen mit
   `dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o C:\Install\owui-portal`.
-- Ein DNS-Eintrag (A-Record) `owui-test.firma.local` auf den Test-Server.
-
-Mit Zertifikat (empfohlen, auch im Test):
 
 ```powershell
 .\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred `
-    -PortalPath C:\Install\owui-portal -HostName owui-test.firma.local `
-    -CertificateThumbprint <Fingerabdruck aus Cert:\LocalMachine\My> `
+    -PortalPath C:\Install\owui-portal -SiteName 'Default Web Site' -AppPath /owui-sync `
     -AdminGroups 'FIRMA\OWUI-Sync-Admins'
 ```
 
-Ohne Zertifikat, nur für einen ersten Test: statt `-CertificateThumbprint` den
-Schalter `-AllowHttp` angeben (Port 80).
+Das Skript
 
-Das Skript richtet den App-Pool `owui-folder-sync-portal` unter
-`FIRMA\svc-owui-sync` ein (Kennwort im App-Pool, Benutzerprofil wird geladen)
-und stellt ihn auf **Dauerbetrieb** (startet mit dem IIS, kein
-Leerlauf-Timeout, kein Recycling nach Zeit, Anwendungsinitialisierung). Der
-App-Pool ist ab jetzt auch der Sync-Dienst: Er führt die Zeitpläne aus und
-startet die Synchronisation. Dazu die Website mit nur Windows-Authentifizierung.
-Es schreibt `appsettings.Production.json`, ergänzt `config.yaml` um den
-Abschnitt `portal` und legt `portal.db` an.
+- ergänzt fehlende IIS-Features (Windows-Authentifizierung,
+  Anwendungsinitialisierung) und prüft das Hosting Bundle,
+- legt den eigenen App-Pool `owui-folder-sync-portal` unter
+  `FIRMA\svc-owui-sync` an (Kennwort im App-Pool, Benutzerprofil wird geladen)
+  und stellt ihn auf **Dauerbetrieb** (startet mit dem IIS, kein
+  Leerlauf-Timeout, kein Recycling nach Zeit). Der App-Pool ist ab jetzt auch
+  der Sync-Dienst: Er führt die Zeitpläne aus und startet die Synchronisation,
+- legt in der Site die Anwendung `/owui-sync` mit diesem App-Pool an, lädt sie
+  beim Start des App-Pools (Anwendungsinitialisierung) und schaltet für sie
+  allein anonyme Anmeldung aus und Windows-Authentifizierung ein. An Site,
+  Bindungen und Zertifikat ändert es nichts,
+- schreibt `appsettings.Production.json`, ergänzt `config.yaml` um den
+  Abschnitt `portal` und legt `portal.db` an,
+- legt die Aufgabe „Ueberwachung“ an, die stündlich prüft, ob die
+  Zeitsteuerung läuft (Ereignis 2010),
+- ruft am Ende `https://owui-test.firma.local/owui-sync/` einmal auf.
 
-Dazu kommt die Aufgabe „Ueberwachung“, die stündlich prüft, ob die
-Zeitsteuerung läuft (Ereignis 2010). Am Ende ruft das Skript die Seite einmal
-auf.
+Kerberos läuft wie bei der Site: Die Tickets entschlüsselt das
+Computerkonto, ein SPN auf dem Dienstkonto ist nicht nötig. Nur wenn die Site
+`useAppPoolCredentials` nutzt, warnt das Skript, weil das Portal unter einem
+anderen Konto läuft als die Site. Damit der Browser ohne Rückfrage anmeldet,
+muss der Server-Name in der Zone „Lokales Intranet“ stehen (meist schon so).
 
-## 7. SPN für Kerberos
+Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
+(z. B. Umleitungen oder Module), diese in der Site mit
+`<location path="." inheritInChildApplications="false">` einschließen.
 
-Ohne SPN funktioniert die Anmeldung trotzdem, dann über NTLM. Für den ersten
-Test reicht das. Damit es so läuft wie später im Betrieb (Kerberos), setzt ein
-Domänen-Admin den SPN auf das **Dienstkonto**, nicht auf den Server:
+## 7. Portal und Sync testen
 
-```powershell
-setspn -Q HTTP/owui-test.firma.local            # liegt er schon woanders?
-setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
-```
-
-- Liegt `HTTP/owui-test.firma.local` schon auf einem anderen Konto (z. B. dem
-  Computerkonto), dort zuerst mit `setspn -D` entfernen. Doppelte SPNs brechen
-  Kerberos.
-- Den Portal-Namen per Gruppenrichtlinie in die Zone „Lokales Intranet“
-  aufnehmen, sonst fragt der Browser nach Benutzer und Kennwort.
-- Prüfen: Seite im Browser öffnen, dann in einer Eingabeaufforderung `klist`.
-  Dort muss ein Ticket für `HTTP/owui-test.firma.local` stehen.
-
-## 8. Portal und Sync testen
-
-1. **Als Admin** (Mitglied von `OWUI-Sync-Admins`) `https://owui-test.firma.local`
+1. **Als Admin** (Mitglied von `OWUI-Sync-Admins`) `https://owui-test.firma.local/owui-sync/`
    öffnen. Oben stehen „Zeitpläne“, „Verlauf“, „Protokoll“ und „Neuer Bereich“.
    Unter „Zeitpläne“ muss das letzte Lebenszeichen der Zeitsteuerung wenige
    Sekunden alt sein.
@@ -268,7 +262,8 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
 | --- | --- |
 | HTTP 500.19 oder 500.30 | Hosting Bundle fehlt oder wurde vor IIS installiert: Hosting Bundle reparieren, `iisreset`. Details im Ereignisprotokoll „Anwendung“, Quelle „IIS AspNetCore Module V2“. |
 | HTTP 503 | App-Pool gestoppt, meist falsches Kennwort: `Install-OwuiPortal.ps1` mit richtigem `$cred` erneut ausführen. |
-| Browser fragt nach Kennwort | Name nicht in der Zone „Lokales Intranet“, oder SPN doppelt bzw. auf dem falschen Konto (`setspn -Q`). |
+| Browser fragt nach Kennwort | Name nicht in der Zone „Lokales Intranet“, oder die Site nutzt `useAppPoolCredentials` (Warnung des Skripts). |
+| HTTP 500.19 nur unter `/owui-sync` | Die Anwendung erbt aus der `web.config` der Site etwas, das sie nicht kennt (Modul, Handler, Umleitung): dort `inheritInChildApplications="false"` setzen. |
 | Admin-Menü fehlt | Konto nicht in `OWUI-Sync-Admins` oder seit der Aufnahme nicht neu angemeldet. Gruppenname in `appsettings.Production.json` prüfen. |
 | „Ordner nicht gefunden oder nicht erreichbar“ | Dienstkonto hat keine Leserechte auf Freigabe oder Ordner (Schritt 2). |
 | „API-Key fehlt“ oder „lässt sich nicht entschlüsseln“ | Schritt 5 wiederholen. „Nicht entschlüsseln“ heißt meist: unter einem anderen Konto gespeichert oder Kennwort zurückgesetzt. |
@@ -285,8 +280,8 @@ Das Kennwort steckt im App-Pool und in der Aufgabe „Ueberwachung“. Nach eine
 
 ```powershell
 $cred = Get-Credential 'FIRMA\svc-owui-sync'
-.\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath C:\Install\owui-portal -HostName owui-test.firma.local `
-    -CertificateThumbprint <Fingerabdruck>
+.\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath C:\Install\owui-portal `
+    -SiteName 'Default Web Site' -AppPath /owui-sync
 ```
 
 Ohne die Einstellungs-Parameter bleibt `appsettings.Production.json` unverändert.
