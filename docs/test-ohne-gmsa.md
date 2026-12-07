@@ -241,8 +241,11 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
    Ausschlussliste ändern, „Vorschau“ ansehen.
 5. **„Jetzt replizieren“:** Nach kurzer Zeit steht die Sofort-Replikation auf
    „fertig“ (Seite neu laden). In Open WebUI sind die Sammlungen da, die
-   ausgeschaltete fehlt bzw. ist als verwaist markiert. Schlägt der Lauf fehl,
-   steht die Meldung am Auftrag.
+   ausgeschaltete fehlt bzw. steht im Protokoll als „verwaist“ (in Open WebUI
+   bleibt sie unverändert). Schlägt der Lauf fehl, steht die Meldung am Auftrag.
+   Bearbeiter können erst nach 10 Minuten wieder sofort replizieren, Admins
+   jederzeit. Den Abstand ändert
+   `.\Install-OwuiPortal.ps1 … -MinMinutesBetweenRuns 2` (0 = keine Sperre).
 6. **Abbrechen:** Unter „Zeitpläne“ „Gesamtlauf jetzt starten“ und gleich
    danach in der Warteschlange „Abbrechen“. Der Auftrag endet nach der
    Sammlung, die gerade läuft, mit „abgebrochen (im Portal)“.
@@ -287,6 +290,7 @@ $cred = Get-Credential 'FIRMA\svc-owui-sync'
     -SiteName 'Default Web Site' -AppPath /owui-sync
 ```
 
-Ohne die Einstellungs-Parameter bleibt `appsettings.Production.json` unverändert.
+Ohne die Einstellungs-Parameter bleibt `appsettings.Production.json` unverändert;
+angegebene Parameter (z. B. `-MinMinutesBetweenRuns`) ersetzen nur ihren Wert.
 Den API-Key muss man nur nach einem **Zurücksetzen** des Kennworts neu speichern
 (Schritt 5).

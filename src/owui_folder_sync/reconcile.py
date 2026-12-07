@@ -1,5 +1,10 @@
 """Abgleich in Open WebUI: Gruppen auflösen, Sammlungen anlegen, Namen und Rechte
-angleichen, verwaiste Sammlungen markieren.
+angleichen, verwaiste Sammlungen erkennen.
+
+Welche Sammlung zu welchem Quellordner gehört, steht nur im Zustand
+(``state.json``, siehe :mod:`owui_folder_sync.state`). Name und Beschreibung in
+Open WebUI enthalten nur, was in der Konfiguration bzw. im Portal steht: Open WebUI
+bettet beides ein und die KI wählt danach die Sammlung aus.
 
 Zuerst wird ein ``ReconcilePlan`` berechnet, der nichts verändert (``plan``).
 ``apply`` führt ihn anschließend aus (``run``).
@@ -21,7 +26,8 @@ log = logging.getLogger("owui_folder_sync.reconcile")
 
 MARKER_PATTERN = re.compile(r"\[owui-folder-sync:([0-9a-f]{12})\]")
 ORPHAN_PATTERN = re.compile(r"^VERWAIST seit (\d{4}-\d{2}-\d{2})\.\s*")
-DEFAULT_DESCRIPTION = (
+# Nur noch zum Aufräumen von Beschreibungen älterer Versionen
+LEGACY_DESCRIPTION = (
     "Wird automatisch vom Fileserver übernommen. Änderungen bitte im Quellordner "
     "vornehmen, nicht in Open WebUI."
 )
@@ -31,27 +37,27 @@ GROUP_DESCRIPTION = (
 )
 
 
-def marker(target_hash: str) -> str:
-    return f"[owui-folder-sync:{target_hash}]"
-
-
 def describe(target: Target) -> str:
-    base = target.source.description or DEFAULT_DESCRIPTION
-    return f"{base}\n\n{marker(target.hash)}"
+    """Beschreibung in Open WebUI: nur der Text aus Konfiguration bzw. Portal."""
+    return target.source.description or ""
 
 
 def marker_of(description: str) -> str | None:
+    """Markierung älterer Versionen (``[owui-folder-sync:<hash>]``), nur für den Übergang."""
     match = MARKER_PATTERN.search(description)
     return match.group(1) if match else None
 
 
-def orphaned_since(description: str) -> str | None:
+def legacy_orphaned_since(description: str) -> str | None:
     match = ORPHAN_PATTERN.match(description)
     return match.group(1) if match else None
 
 
-def orphan_description(description: str, date: str) -> str:
-    return f"VERWAIST seit {date}. {description}"
+def clean_legacy_description(description: str) -> str:
+    """Kennung, Standardtext und „VERWAIST seit …“ älterer Versionen entfernen."""
+    text = ORPHAN_PATTERN.sub("", description)
+    text = MARKER_PATTERN.sub("", text).replace(LEGACY_DESCRIPTION, "")
+    return text.strip()
 
 
 # --------------------------------------------------------------------------- #
@@ -120,13 +126,15 @@ class CollectionAction:
     kb: Knowledge | None = None
     create: bool = False
     adopt: bool = False
-    """Vorhandene Sammlung ohne Markierung wird übernommen (``adopt``)."""
+    """Vorhandene, bisher nicht zugeordnete Sammlung wird übernommen (``adopt``)."""
     update_meta: bool = False
     reappeared: bool = False
     grants: frozenset[Grant] | None = None
     """Gewünschte Rechte; ``None``, solange noch anzulegende Gruppen fehlen."""
     grants_change: bool = False
     error: str | None = None
+    name_taken: list[str] = field(default_factory=list)
+    """IDs fremder Sammlungen in Open WebUI mit demselben Namen (nur Warnung)."""
 
     @property
     def kb_id(self) -> str | None:
@@ -136,8 +144,14 @@ class CollectionAction:
 @dataclass
 class OrphanAction:
     kb: Knowledge
+    key: str
+    """Schlüssel im Zustand (Quellordner); ``legacy:<id>`` für alte Markierungen."""
     since: str | None
-    """Datum der vorhandenen Markierung; ``None`` = wird jetzt markiert."""
+    """Seit wann verwaist; ``None`` = wird in diesem Lauf verwaist."""
+    path: str = ""
+    source: str = ""
+    legacy_description: str | None = None
+    """Bereinigte Beschreibung, falls noch eine alte Markierung zu entfernen ist."""
 
 
 @dataclass
@@ -147,6 +161,9 @@ class ReconcilePlan:
     orphans: list[OrphanAction]
     duplicate_names: list[str]
     group_names: dict[str, str] = field(default_factory=dict)
+    stale_keys: list[str] = field(default_factory=list)
+    """Einträge im Zustand, deren Sammlung in Open WebUI gelöscht wurde und deren
+    Ordner es nicht mehr gibt: werden entfernt."""
     """Gruppen-ID → Name, um Rechte lesbar anzuzeigen."""
 
 
@@ -165,19 +182,25 @@ def describe_grants(grants: Iterable[Grant], group_names: dict[str, str]) -> lis
     return out
 
 
-def _adopt(action: CollectionAction, kb_by_id: dict[str, Knowledge]) -> None:
+def _adopt(action: CollectionAction, kb_by_id: dict[str, Knowledge], state: State) -> None:
     """Vorhandene Sammlung für ``adopt`` prüfen und übernehmen."""
     target = action.target
     kb = kb_by_id.get(target.adopt_id or "")
+    owner = state.by_kb_id().get(target.adopt_id or "")
     if kb is None:
         action.error = (
             f"Zu übernehmende Sammlung {target.adopt_id!r} gibt es in Open WebUI nicht "
             "(ID falsch, oder Sammlung gelöscht? Dann 'adopt' aus der Konfiguration entfernen)"
         )
-    elif (other := marker_of(kb.description)) is not None and other != target.hash:
+    elif owner is not None and owner[0] != target.key and owner[1].orphaned_since is None:
         action.error = (
             f"Sammlung {kb.name!r} ({kb.id}) gehört schon zu einem anderen Quellordner "
-            f"({marker(other)}) und kann nicht übernommen werden"
+            f"({owner[1].path}) und kann nicht übernommen werden"
+        )
+    elif (other := marker_of(kb.description)) is not None and other != target.hash:
+        action.error = (
+            f"Sammlung {kb.name!r} ({kb.id}) gehört laut alter Markierung schon zu einem "
+            "anderen Quellordner und kann nicht übernommen werden"
         )
     else:
         action.kb = kb
@@ -190,31 +213,75 @@ def _desired_grants(target: Target, groups: GroupResolution) -> frozenset[Grant]
     return read_grants([groups.ids[g] for g in target.source.read_groups])
 
 
-def _find_orphans(
-    managed: dict[str, list[Knowledge]],
+def _find_orphans(  # noqa: PLR0913
+    legacy: dict[str, list[Knowledge]],
+    *,
     all_targets: list[Target],
     unreachable: list[Unreachable],
     state: State,
+    kb_by_id: dict[str, Knowledge],
+    used: set[str],
 ) -> list[OrphanAction]:
+    """Sammlungen im Zustand (bzw. mit alter Markierung), zu denen es keinen Ordner mehr gibt."""
     orphans: list[OrphanAction] = []
-    desired = {t.hash for t in all_targets}
+    desired_keys = {t.key for t in all_targets}
+    desired_hashes = {t.hash for t in all_targets}
     unreachable_keys = [u.source.key for u in unreachable]
-    state_by_id = state.by_kb_id()
-    for h, kbs in sorted(managed.items()):
-        if h in desired:
+    for key, entry in sorted(state.entries.items()):
+        kb = kb_by_id.get(entry.kb_id)
+        if key in desired_keys or kb is None or kb.id in used:
+            continue
+        if unreachable_keys and (
+            key.startswith("legacy:") or any(is_same_or_inside(key, r) for r in unreachable_keys)
+        ):
+            # Share nicht erreichbar: lieber nicht als verwaist behandeln.
+            continue
+        cleaned = clean_legacy_description(kb.description)
+        orphans.append(
+            OrphanAction(
+                kb,
+                key,
+                entry.orphaned_since,
+                entry.path,
+                entry.source,
+                cleaned if cleaned != kb.description else None,
+            )
+        )
+    known = {e.kb_id for e in state.entries.values()} | used
+    for h, kbs in sorted(legacy.items()):
+        if h in desired_hashes:
             continue
         for kb in kbs:
-            known = state_by_id.get(kb.id)
-            if unreachable_keys and (
-                known is None or any(is_same_or_inside(known[0], root) for root in unreachable_keys)
-            ):
-                # Share nicht erreichbar: lieber nicht als verwaist markieren.
+            if kb.id in known or unreachable_keys:
                 continue
-            orphans.append(OrphanAction(kb, orphaned_since(kb.description)))
+            orphans.append(
+                OrphanAction(
+                    kb,
+                    f"legacy:{kb.id}",
+                    legacy_orphaned_since(kb.description),
+                    "",
+                    kb.name,
+                    clean_legacy_description(kb.description),
+                )
+            )
     return orphans
 
 
-def build_plan(  # noqa: PLR0912, PLR0913
+def _mark_name_taken(
+    actions: list[CollectionAction], knowledge: list[Knowledge], owned: dict[str, str]
+) -> None:
+    """Fremde Sammlungen mit demselben Namen melden; sie werden nie angefasst."""
+    for action in actions:
+        if action.error is None:
+            name = action.target.name.lower()
+            action.name_taken = sorted(
+                kb.id
+                for kb in knowledge
+                if kb.name.lower() == name and kb.id != action.kb_id and kb.id not in owned
+            )
+
+
+def build_plan(  # noqa: PLR0913
     config: Config,
     state: State,
     *,
@@ -234,11 +301,14 @@ def build_plan(  # noqa: PLR0912, PLR0913
     names = {g for t in targets for g in t.source.read_groups}
     resolution = resolve_groups(names, groups, config.openwebui.create_missing_groups)
 
-    managed: dict[str, list[Knowledge]] = {}
+    # Markierungen älterer Versionen: nur, um noch nicht im Zustand stehende Sammlungen
+    # beim Übergang zuzuordnen.
+    legacy: dict[str, list[Knowledge]] = {}
     for kb in knowledge:
         if (h := marker_of(kb.description)) is not None:
-            managed.setdefault(h, []).append(kb)
+            legacy.setdefault(h, []).append(kb)
     kb_by_id = {kb.id: kb for kb in knowledge}
+    owned = {e.kb_id: k for k, e in state.entries.items()}
 
     actions: list[CollectionAction] = []
     for target in targets:
@@ -251,28 +321,24 @@ def build_plan(  # noqa: PLR0912, PLR0913
             action.error = "; ".join(group_errors)
             continue
 
-        candidates = managed.get(target.hash, [])
         entry = state.entries.get(target.key)
-        if entry and entry.kb_id in kb_by_id and kb_by_id[entry.kb_id] not in candidates:
-            action.error = (
-                f"Sammlung {entry.kb_id} trägt die Markierung {marker(target.hash)} nicht mehr "
-                "in der Beschreibung. Markierung wiederherstellen oder die Sammlung in "
-                "Open WebUI löschen (wird dann neu angelegt)"
-            )
-            continue
-        if entry and any(kb.id == entry.kb_id for kb in candidates):
+        candidates = [
+            kb for kb in legacy.get(target.hash, []) if owned.get(kb.id) in (None, target.key)
+        ]
+        if entry and entry.kb_id in kb_by_id:
             action.kb = kb_by_id[entry.kb_id]
+            action.reappeared = entry.orphaned_since is not None
         elif len(candidates) == 1:
             action.kb = candidates[0]
         elif len(candidates) > 1:
             ids = ", ".join(kb.id for kb in candidates)
             action.error = (
-                f"Mehrere Sammlungen tragen die Markierung {marker(target.hash)} ({ids}); "
+                f"Mehrere Sammlungen gehören laut alter Markierung zu diesem Ordner ({ids}); "
                 "bitte überzählige in Open WebUI löschen"
             )
             continue
         elif target.adopt_id:
-            _adopt(action, kb_by_id)
+            _adopt(action, kb_by_id, state)
             if action.error:
                 continue
         else:
@@ -280,20 +346,46 @@ def build_plan(  # noqa: PLR0912, PLR0913
 
         action.grants = _desired_grants(target, resolution)
         if action.kb is not None:
-            action.reappeared = orphaned_since(action.kb.description) is not None
+            action.reappeared = action.reappeared or (
+                legacy_orphaned_since(action.kb.description) is not None
+            )
             action.update_meta = action.kb.name != target.name or action.kb.description != describe(
                 target
             )
             action.grants_change = action.grants is None or action.kb.grants != action.grants
 
-    orphans = _find_orphans(managed, all_targets, unreachable, state) if handle_orphans else []
+    _mark_name_taken(actions, knowledge, owned)
+
+    used = {a.kb.id for a in actions if a.kb is not None}
+    orphans = (
+        _find_orphans(
+            legacy,
+            all_targets=all_targets,
+            unreachable=unreachable,
+            state=state,
+            kb_by_id=kb_by_id,
+            used=used,
+        )
+        if handle_orphans
+        else []
+    )
 
     seen: dict[str, int] = {}
     for t in all_targets:
         seen[t.name.lower()] = seen.get(t.name.lower(), 0) + 1
     duplicates = sorted(t.name for t in all_targets if seen[t.name.lower()] > 1)
 
-    return ReconcilePlan(resolution, actions, orphans, duplicates, {g.id: g.name for g in groups})
+    desired_keys = {t.key for t in all_targets}
+    stale = (
+        sorted(
+            k for k, e in state.entries.items() if e.kb_id not in kb_by_id and k not in desired_keys
+        )
+        if handle_orphans
+        else []
+    )
+    return ReconcilePlan(
+        resolution, actions, orphans, duplicates, {g.id: g.name for g in groups}, stale
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -330,9 +422,7 @@ def _apply_collection(
                         extra=extra,
                     )
                 elif action.reappeared:
-                    log.info(
-                        "Quellordner ist wieder da, Markierung „verwaist“ entfernt", extra=extra
-                    )
+                    log.info("Quellordner ist wieder da, nicht mehr verwaist", extra=extra)
                 else:
                     log.info("Name/Beschreibung angeglichen", extra=extra)
             action.grants_change = action.kb.grants != grants
@@ -344,6 +434,10 @@ def _apply_collection(
     except OpenWebUIError as exc:
         action.error = str(exc)
         return
+    # Eine übernommene Sammlung, die bisher als verwaist unter anderem Schlüssel stand
+    for key, entry in list(state.entries.items()):
+        if entry.kb_id == action.kb.id and key != target.key:
+            del state.entries[key]
     state.entries[target.key] = Entry(action.kb.id, target.path, target.source.name)
 
 
@@ -365,16 +459,18 @@ def apply_plan(plan: ReconcilePlan, client: OpenWebUI, state: State, today: str)
             _apply_collection(action, plan.groups, client, state)
 
     for orphan in plan.orphans:
-        if orphan.since is not None:
-            continue
-        try:
-            client.update_knowledge(
-                orphan.kb.id, orphan.kb.name, orphan_description(orphan.kb.description, today)
-            )
+        if orphan.legacy_description is not None:
+            # Alte Markierung und „VERWAIST seit …“ aus der Beschreibung entfernen
+            try:
+                client.update_knowledge(orphan.kb.id, orphan.kb.name, orphan.legacy_description)
+            except OpenWebUIError as exc:
+                log.error(
+                    "Alte Markierung nicht entfernt: %s", exc, extra={"collection": orphan.kb.name}
+                )
+        if orphan.since is None:
             orphan.since = today
-        except OpenWebUIError as exc:
-            log.error(
-                "Markierung „verwaist“ fehlgeschlagen: %s",
-                exc,
-                extra={"collection": orphan.kb.name},
-            )
+        state.entries[orphan.key] = Entry(
+            orphan.kb.id, orphan.path, orphan.source, orphaned_since=orphan.since
+        )
+    for key in plan.stale_keys:
+        state.entries.pop(key, None)

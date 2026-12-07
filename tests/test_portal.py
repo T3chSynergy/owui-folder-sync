@@ -215,6 +215,21 @@ def test_areas_sync_history_and_collection_mapping(env: Env, mock_url: str) -> N
     assert row["status"] == "orphaned"
 
 
+def test_lost_state_is_restored_from_portal_db(env: Env, mock_url: str) -> None:
+    env.write("A/x.md")
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder", description="Text A")
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    before = httpx.get(f"{mock_url}/_mock/state").json()["knowledge"]
+    assert [(k["name"], k["description"]) for k in before] == [("A", "Text A")]
+
+    (env.state_dir / "state.json").unlink()
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    after = httpx.get(f"{mock_url}/_mock/state").json()["knowledge"]
+    assert [k["id"] for k in after] == [before[0]["id"]]  # keine zweite Sammlung
+
+
 def test_invalid_area_is_skipped_and_blocks_orphan_marking(env: Env, mock_url: str) -> None:
     env.write("A/x.md")
     env.write("B/y.md")

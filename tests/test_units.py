@@ -28,11 +28,12 @@ from owui_folder_sync.discovery import Target, Unreachable, discover, short_hash
 from owui_folder_sync.logs import JsonFormatter, setup_logging
 from owui_folder_sync.owui import Group, Knowledge, read_grants
 from owui_folder_sync.reconcile import (
+    LEGACY_DESCRIPTION,
+    apply_plan,
     build_plan,
+    clean_legacy_description,
     describe,
     marker_of,
-    orphan_description,
-    orphaned_since,
     resolve_groups,
 )
 from owui_folder_sync.state import Entry, State
@@ -151,7 +152,34 @@ def _target(config: Config, index: int = 0, path: str | None = None) -> Target:
     return Target(src, path or src.path, src.collection_name(), config.settings_for(src))
 
 
-def test_markers_roundtrip(tmp_path: Path) -> None:
+def _legacy(target: Target, text: str = LEGACY_DESCRIPTION, since: str | None = None) -> str:
+    """Beschreibung, wie ältere Versionen sie geschrieben haben."""
+    desc = f"{text}\n\n[owui-folder-sync:{target.hash}]"
+    return f"VERWAIST seit {since}. {desc}" if since else desc
+
+
+class FakeClient:
+    """Zeichnet Aufrufe auf, ohne Open WebUI."""
+
+    def __init__(self) -> None:
+        self.updates: list[tuple[str, str, str]] = []
+        self.created: list[tuple[str, str]] = []
+
+    def update_knowledge(self, kb_id: str, name: str, description: str) -> None:
+        self.updates.append((kb_id, name, description))
+
+    def create_knowledge(self, name: str, description: str, grants: frozenset[Any]) -> Knowledge:
+        self.created.append((name, description))
+        return Knowledge(f"neu-{len(self.created)}", name, description, grants)
+
+    def set_access(self, kb_id: str, grants: frozenset[Any]) -> None:
+        pass
+
+    def create_group(self, name: str, description: str) -> Group:  # pragma: no cover
+        return Group(f"g-{name}", name)
+
+
+def test_description_has_only_own_text(tmp_path: Path) -> None:
     config = make_config(
         tmp_path,
         [
@@ -161,21 +189,22 @@ def test_markers_roundtrip(tmp_path: Path) -> None:
                 "mode": "folder",
                 "read_groups": ["G"],
                 "description": "Handbuch des Vertriebs",
-            }
+            },
+            {"name": "B", "path": "/x/b", "mode": "folder", "read_groups": ["G"]},
         ],
     )
-    target = _target(config)
-    text = describe(target)
-    assert text.startswith("Handbuch des Vertriebs")
-    assert marker_of(text) == target.hash
-    orphan = orphan_description(text, "2026-12-03")
-    assert orphaned_since(orphan) == "2026-12-03"
-    assert marker_of(orphan) == target.hash
-    assert orphaned_since(text) is None
+    a, b = _target(config, 0), _target(config, 1)
+    assert describe(a) == "Handbuch des Vertriebs"
+    assert describe(b) == ""
+    assert marker_of(describe(a)) is None
+    old = _legacy(a, "Handbuch des Vertriebs", since="2026-12-03")
+    assert marker_of(old) == a.hash
+    assert clean_legacy_description(old) == "Handbuch des Vertriebs"
+    assert clean_legacy_description(_legacy(b)) == ""
     assert marker_of("von Hand angelegt") is None
 
 
-def test_plan_create_update_and_orphans(tmp_path: Path) -> None:
+def test_plan_uses_state_and_never_writes_identity(tmp_path: Path) -> None:
     config = make_config(
         tmp_path,
         [
@@ -186,17 +215,24 @@ def test_plan_create_update_and_orphans(tmp_path: Path) -> None:
     )
     t_new, t_renamed, t_rights = (_target(config, i) for i in range(3))
     grants = read_grants(["g1"])
-    gone = Target(config.sources[0], "/x/weg", "Weg", SETTINGS)
+    state = State(
+        {
+            t_renamed.key: Entry("k2", t_renamed.path, "Umbenannt"),
+            t_rights.key: Entry("k3", t_rights.path, "Rechte"),
+            "/x/weg": Entry("k4", "/x/weg", "Weg"),
+            "/x/geloescht": Entry("k9", "/x/geloescht", "Gelöscht"),
+        }
+    )
     knowledge = [
-        Knowledge("k2", "Alter Name", describe(t_renamed), grants),
-        Knowledge("k3", "Rechte", describe(t_rights), read_grants(["andere"])),
-        Knowledge("k4", "Weg", describe(gone), grants),
-        Knowledge("k5", "Fremd", "ohne Markierung", frozenset()),
+        Knowledge("k2", "Alter Name", "", grants),
+        Knowledge("k3", "Rechte", "", read_grants(["andere"])),
+        Knowledge("k4", "Weg", "", grants),
+        Knowledge("k5", "Neu", "von Hand, gleicher Name", frozenset()),
     ]
     targets = [t_new, t_renamed, t_rights]
     plan = build_plan(
         config,
-        State(),
+        state,
         targets=targets,
         all_targets=targets,
         unreachable=[],
@@ -205,12 +241,103 @@ def test_plan_create_update_and_orphans(tmp_path: Path) -> None:
         handle_orphans=True,
     )
     new, renamed, rights = plan.collections
+    # Gleicher Name reicht nicht: eine von Hand angelegte Sammlung wird nicht übernommen
     assert new.create and new.grants == grants
+    # … aber es gibt eine Warnung wegen des doppelten Namens
+    assert new.name_taken == ["k5"]
+    assert renamed.name_taken == [] and rights.name_taken == []
     assert renamed.kb is not None and renamed.kb.id == "k2"
     assert renamed.update_meta and not renamed.grants_change
     assert rights.grants_change and not rights.update_meta
     assert [o.kb.id for o in plan.orphans] == ["k4"]
     assert plan.orphans[0].since is None
+    assert plan.stale_keys == ["/x/geloescht"]
+
+    client = FakeClient()
+    apply_plan(plan, client, state, "2026-12-07")  # type: ignore[arg-type]
+    assert client.created == [("Neu", "")]
+    assert client.updates == [("k2", "Umbenannt", "")]  # nichts an der verwaisten k4
+    assert state.entries["/x/weg"].orphaned_since == "2026-12-07"
+    assert "/x/geloescht" not in state.entries
+    assert state.entries[t_new.key].kb_id == "neu-1"
+
+
+def test_orphan_keeps_date_and_reappears(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path, [{"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["G"]}]
+    )
+    a = _target(config)
+    state = State({a.key: Entry("k1", a.path, "A", orphaned_since="2026-12-01")})
+    knowledge = [Knowledge("k1", "A", "")]
+    plan = build_plan(
+        config,
+        state,
+        targets=[],
+        all_targets=[],
+        unreachable=[],
+        groups=[],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+    assert [(o.kb.id, o.since) for o in plan.orphans] == [("k1", "2026-12-01")]
+
+    plan = build_plan(
+        config,
+        state,
+        targets=[a],
+        all_targets=[a],
+        unreachable=[],
+        groups=[Group("g", "G", 1)],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+    assert plan.collections[0].kb is not None and plan.collections[0].reappeared
+    apply_plan(plan, FakeClient(), state, "2026-12-07")  # type: ignore[arg-type]
+    assert state.entries[a.key].orphaned_since is None
+
+
+def test_legacy_markers_are_migrated_and_removed(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "A",
+                "path": "/x/a",
+                "mode": "folder",
+                "read_groups": ["G"],
+                "description": "Text A",
+            },
+            {"name": "B", "path": "/x/b", "mode": "folder", "read_groups": ["G"]},
+        ],
+    )
+    a, b = _target(config, 0), _target(config, 1)
+    gone = Target(config.sources[0], "/x/weg", "Weg", SETTINGS)
+    knowledge = [
+        Knowledge("k1", "A", _legacy(a, "Text A")),
+        Knowledge("k2", "B", _legacy(b, since="2026-11-30")),
+        Knowledge("k3", "Weg", _legacy(gone, "Alt", since="2026-11-01")),
+    ]
+    state = State()
+    plan = build_plan(
+        config,
+        state,
+        targets=[a, b],
+        all_targets=[a, b],
+        unreachable=[],
+        groups=[Group("g", "G", 1)],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+    ca, cb = plan.collections
+    assert ca.kb is not None and ca.kb.id == "k1" and ca.update_meta
+    assert cb.kb is not None and cb.kb.id == "k2" and cb.reappeared
+    assert [(o.kb.id, o.since) for o in plan.orphans] == [("k3", "2026-11-01")]
+
+    client = FakeClient()
+    apply_plan(plan, client, state, "2026-12-07")  # type: ignore[arg-type]
+    assert sorted(client.updates) == [("k1", "A", "Text A"), ("k2", "B", ""), ("k3", "Weg", "Alt")]
+    assert state.entries[a.key].kb_id == "k1"
+    assert state.entries["legacy:k3"].orphaned_since == "2026-11-01"
 
 
 def test_plan_orphans_skipped_when_share_unreachable(tmp_path: Path) -> None:
@@ -235,39 +362,42 @@ def test_plan_orphans_skipped_when_share_unreachable(tmp_path: Path) -> None:
         all_targets=[],
         unreachable=[Unreachable(src, "weg")],
         groups=[],
-        knowledge=[Knowledge("k1", "T – A", describe(old))],
+        knowledge=[Knowledge("k1", "T – A", "")],
         handle_orphans=True,
     )
     assert plan.orphans == []
 
 
-def test_plan_errors_for_missing_marker_and_duplicates(tmp_path: Path) -> None:
+def test_plan_errors_for_duplicate_legacy_markers_and_taken_adopt(tmp_path: Path) -> None:
     config = make_config(
         tmp_path,
         [
-            {"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["G"]},
+            {"name": "A", "path": "/x/a", "mode": "folder", "read_groups": ["G"], "adopt": "k1"},
             {"name": "B", "path": "/x/b", "mode": "folder", "read_groups": ["G"]},
+            {"name": "C", "path": "/x/c", "mode": "folder", "read_groups": ["G"]},
         ],
     )
-    a, b = _target(config, 0), _target(config, 1)
-    state = State({a.key: Entry("k1", a.path, "A")})
+    a, b, c = (_target(config, i) for i in range(3))
+    a = Target(a.source, a.path, a.name, a.settings, "k1")
+    state = State({c.key: Entry("k1", c.path, "C")})
     knowledge = [
-        Knowledge("k1", "A", "Markierung von Hand entfernt"),
-        Knowledge("k2", "B", describe(b)),
-        Knowledge("k3", "B", describe(b)),
+        Knowledge("k1", "C", ""),
+        Knowledge("k2", "B", _legacy(b)),
+        Knowledge("k3", "B", _legacy(b)),
     ]
     plan = build_plan(
         config,
         state,
-        targets=[a, b],
-        all_targets=[a, b],
+        targets=[a, b, c],
+        all_targets=[a, b, c],
         unreachable=[],
         groups=[Group("g", "G")],
         knowledge=knowledge,
         handle_orphans=True,
     )
-    assert "Markierung" in (plan.collections[0].error or "")
+    assert "gehört schon" in (plan.collections[0].error or "")
     assert "Mehrere Sammlungen" in (plan.collections[1].error or "")
+    assert plan.collections[2].kb is not None and plan.collections[2].kb.id == "k1"
 
 
 def test_plan_group_error_blocks_collection(tmp_path: Path) -> None:

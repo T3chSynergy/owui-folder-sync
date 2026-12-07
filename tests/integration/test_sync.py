@@ -88,23 +88,24 @@ def test_lifecycle_create_rights_orphan(env: Env, api: Api) -> None:
     }
     api.wait_processed()
 
-    # Unterordner umbenannt: neue Sammlung, alte wird nur als verwaist markiert
+    # Unterordner umbenannt: neue Sammlung, alte gilt als verwaist (nur im Zustand und
+    # in der Ausgabe; in Open WebUI bleibt sie unverändert)
     env.share("Technik", "Anlage-B").rename(env.share("Technik", "Anlage-C"))
     fourth = env.run("run")
     assert fourth.code == ExitCode.WARNINGS, fourth.out
+    assert "IT Technik – Anlage-B: VERWAIST seit " in fourth.out
     kbs = api.managed()
     assert "IT Technik – Anlage-C" in kbs
-    assert kbs["IT Technik – Anlage-B"]["description"].startswith("VERWAIST seit ")
+    assert all(kb["description"] == "" for kb in kbs.values())
     assert api.files(kbs["IT Technik – Anlage-B"]["id"]) == ["wartung.txt"]  # nicht gelöscht
     api.wait_processed()
 
-    # Ordner wieder da: Markierung entfernt, Sammlung weiter genutzt
+    # Ordner wieder da: Sammlung weiter genutzt, die andere ist jetzt verwaist
     env.share("Technik", "Anlage-C").rename(env.share("Technik", "Anlage-B"))
     fifth = env.run("run")
     assert "IT Technik – Anlage-B [wieder da]" in fifth.out
-    kbs = api.managed()
-    assert not kbs["IT Technik – Anlage-B"]["description"].startswith("VERWAIST")
-    assert kbs["IT Technik – Anlage-C"]["description"].startswith("VERWAIST seit ")
+    assert "IT Technik – Anlage-C: VERWAIST seit " in fifth.out
+    assert "IT Technik – Anlage-B: VERWAIST" not in fifth.out
 
 
 def test_delete_guard_blocks_and_can_be_released(env: Env, api: Api) -> None:
@@ -153,7 +154,7 @@ def test_unreachable_share_skips_without_orphaning(env: Env, api: Api) -> None:
     result = env.run("run")
     assert result.code == ExitCode.PARTIAL_FAILURE, result.out
     assert "ÜBERSPRUNGEN" in result.out
-    assert "VERWAIST" not in api.managed()["IT Technik – Anlage-A"]["description"]
+    assert "VERWAIST" not in result.out
 
 
 def test_whitelist_and_size_limit_global_and_per_entry(env: Env, api: Api) -> None:
@@ -209,7 +210,7 @@ def test_missing_group_without_creation_is_an_error(env: Env, api: Api) -> None:
     assert api.managed() == {}
 
 
-def test_lost_state_is_rebuilt_from_markers(env: Env, api: Api) -> None:
+def test_lost_state_is_recovered_with_adopt(env: Env, api: Api) -> None:
     env.put("Vertrieb/a.txt")
     env.write_config([VERTRIEB])
     assert env.run("run").code == ExitCode.OK
@@ -217,6 +218,9 @@ def test_lost_state_is_rebuilt_from_markers(env: Env, api: Api) -> None:
     kb_id = api.managed()["IT Vertrieb"]["id"]
     (env.root / "state" / "state.json").unlink()
 
+    # Ohne Zuordnung würde eine neue Sammlung angelegt; mit adopt wird die alte weiter genutzt
+    assert "IT Vertrieb [neu]" in env.run("plan").out
+    env.write_config([{**VERTRIEB, "adopt": kb_id}])
     result = env.run("run")
     assert result.code == ExitCode.OK, result.out
     assert "+0 ~0 -0" in result.out

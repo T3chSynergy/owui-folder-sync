@@ -394,6 +394,19 @@ def finish_run(  # noqa: PLR0913
         raise
 
 
+def collection_ids(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    """Zuordnung Ordner-Schlüssel → (Sammlungs-ID, Name) der Portal-Bereiche.
+
+    Sicherung für ``state.json``: Fehlt dort ein Eintrag, stellt der Runner ihn hieraus
+    wieder her. Verwaiste Sammlungen bleiben außen vor.
+    """
+    rows = conn.execute(
+        "SELECT path_key, kb_id, name FROM collections "
+        "WHERE kb_id IS NOT NULL AND COALESCE(status, '') != 'orphaned'"
+    ).fetchall()
+    return {r["path_key"]: (r["kb_id"], r["name"]) for r in rows}
+
+
 def mark_orphaned(conn: sqlite3.Connection, kb_ids: list[str], since: str) -> None:
     """Verwaiste Sammlungen auch in der Zuordnung kennzeichnen."""
     for kb_id in kb_ids:

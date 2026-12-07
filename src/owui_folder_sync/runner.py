@@ -27,7 +27,7 @@ from owui_folder_sync.reconcile import (
     build_plan,
     describe_grants,
 )
-from owui_folder_sync.state import State
+from owui_folder_sync.state import Entry, State
 from owui_folder_sync.sync import (
     Preview,
     ScanError,
@@ -67,7 +67,9 @@ class CollectionReport:
     @property
     def has_warnings(self) -> bool:
         o = self.outcome
-        return bool(self.skipped_size or (o and (o.warnings or o.skipped_failed)))
+        return bool(
+            self.skipped_size or self.action.name_taken or (o and (o.warnings or o.skipped_failed))
+        )
 
 
 @dataclass
@@ -355,6 +357,7 @@ class Runner:
         timeout = config.openwebui.timeout
         state_file = self.state_dir / STATE_FILE
         state = State.load(state_file)
+        self._restore_from_portal(config, state)
 
         with (
             OpenWebUI(url, api_key, timeout, transport=self.transport) as owui,
@@ -426,6 +429,28 @@ class Runner:
             if report.cancelled:
                 report.aborted = "Abgebrochen (im Portal angefordert)"
 
+    def _restore_from_portal(self, config: Config, state: State) -> None:
+        """Fehlende Zuordnungen der Portal-Bereiche aus ``portal.db`` übernehmen."""
+        if config.portal is None:
+            return
+        try:
+            with portal.connect(config.portal.database) as conn:
+                known = portal.collection_ids(conn)
+        except portal.PortalError as exc:
+            log.warning("Zuordnung aus portal.db nicht lesbar: %s", exc)
+            return
+        taken = {e.kb_id for e in state.entries.values()}
+        restored = 0
+        for key, (kb_id, name) in known.items():
+            if key not in state.entries and kb_id not in taken:
+                state.entries[key] = Entry(kb_id, key, name)
+                taken.add(kb_id)
+                restored += 1
+        if restored:
+            log.warning(
+                "%d Zuordnung(en) aus portal.db wiederhergestellt (state.json fehlte?)", restored
+            )
+
     def _sync_all(
         self, plan: ReconcilePlan, oikb: OikbClient, options: Options, report: Report
     ) -> None:
@@ -450,8 +475,6 @@ class Runner:
                 extra={"collection": src.name},
             )
         for orphan in plan.orphans:
-            if orphan.since is None and not options.dry_run:
-                continue  # Markieren fehlgeschlagen, bereits protokolliert
             since = orphan.since or self.today
             self._alert(
                 Severity.WARNING,
@@ -472,6 +495,8 @@ class Runner:
             event = EventId.GROUP_PROBLEM if "Gruppe" in action.error else EventId.COLLECTION_FAILED
             self._alert(Severity.ERROR, event, action.error, name)
             return rep
+        if action.name_taken:
+            self._alert(Severity.WARNING, EventId.NAME_TAKEN, name_taken_text(action), name)
         try:
             s = scan(target.path, target.settings)
         except ScanError as exc:
@@ -657,6 +682,15 @@ def _print_details(c: CollectionReport, plan: ReconcilePlan | None, out: TextIO)
             print(f"    Rechte neu: {', '.join(added)}", file=out)
 
 
+def name_taken_text(a: CollectionAction) -> str:
+    return (
+        "In Open WebUI gibt es schon eine andere Sammlung mit diesem Namen "
+        f"({', '.join(a.name_taken)}). Sie bleibt unangetastet, aber Nutzer und Sprachmodelle "
+        "sehen zwei gleichnamige Sammlungen: Namen ändern oder die vorhandene mit 'adopt' "
+        "übernehmen."
+    )
+
+
 def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:  # noqa: PLR0912
     plan = report.plan
     a = c.action
@@ -674,6 +708,8 @@ def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:
     head = f"- {c.target.name}" + (f" [{', '.join(flags)}]" if flags else "")
     print(head, file=out)
     _print_details(c, plan, out)
+    if a.name_taken:
+        print(f"    WARNUNG: {name_taken_text(a)}", file=out)
     if c.status is Status.FAILED:
         print(f"    FEHLER: {c.message}", file=out)
     elif c.status is Status.BLOCKED:

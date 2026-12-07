@@ -183,6 +183,33 @@ public sealed class PortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Pages_have_a_favicon()
+    {
+        var client = Editor();
+        Assert.Contains("favicon.svg", await client.GetStringAsync("/"));
+        var res = await client.GetAsync("/favicon.svg");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal("image/svg+xml", res.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Admin_can_run_again_without_waiting()
+    {
+        var id = CreateArea();
+        var client = Admin();
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+
+        // Läuft noch: auch ein Admin startet keinen zweiten Auftrag
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Single(Store.Jobs(id, 10));
+
+        // Fertig: Admin darf sofort wieder starten
+        Sql("UPDATE jobs SET status = 'done'");
+        await Forms.PostAsync(client, $"/bereich/{id}", $"/bereich/{id}?handler=Run", []);
+        Assert.Equal(2, Store.Jobs(id, 10).Count);
+    }
+
+    [Fact]
     public async Task Run_now_on_disabled_area_is_refused()
     {
         var id = CreateArea(enabled: false);

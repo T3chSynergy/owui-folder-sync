@@ -1,11 +1,17 @@
 r"""Lokaler Zustand: Zuordnung Quellordner-Schlüssel → Sammlungs-ID.
 
-Der Zustand ist nur ein Zwischenspeicher. Maßgeblich ist die Markierung
-``[owui-folder-sync:<hash>]`` in der Beschreibung jeder Sammlung; geht
-``state.json`` verloren, baut der nächste Lauf die Zuordnung daraus neu auf.
-Zusätzlich merkt sich der Zustand den Pfad, damit eine verwaiste Sammlung ihrem
-Eintrag zugeordnet werden kann (z. B. um sie bei nicht erreichbarem Share nicht
-als verwaist zu markieren).
+Der Zustand ist die maßgebliche Zuordnung, welche Sammlung in Open WebUI zu
+welchem Quellordner gehört. In Open WebUI selbst steht dazu nichts: Name und
+Beschreibung sieht dort auch die KI (sie wählt danach die Sammlung aus), und
+eigene Metadaten nimmt die API nicht an. Geht ``state.json`` verloren, stellt
+der Runner die Zuordnung der Portal-Bereiche aus ``portal.db`` wieder her;
+Einträge aus ``config.yaml`` lassen sich mit ``adopt`` wieder zuordnen.
+
+Ältere Versionen schrieben die Markierung ``[owui-folder-sync:<hash>]`` in die
+Beschreibung. Sie wird beim Übergang noch einmal gelesen und dann entfernt.
+
+Verwaiste Sammlungen (Quellordner bzw. Bereich weg) bleiben mit dem Datum im
+Zustand (``orphaned_since``); in Open WebUI wird nichts an ihnen geändert.
 """
 
 from __future__ import annotations
@@ -14,7 +20,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-STATE_VERSION = 1
+STATE_VERSION = 2
 
 
 @dataclass
@@ -22,6 +28,7 @@ class Entry:
     kb_id: str
     path: str
     source: str
+    orphaned_since: str | None = None
 
 
 class State:
@@ -38,7 +45,8 @@ class State:
         except FileNotFoundError:
             return cls()
         except OSError, ValueError, KeyError, TypeError:
-            # Kein Abbruch: Die Markierungen in Open WebUI reichen zur Wiederherstellung.
+            # Kein Abbruch: Der Runner stellt die Zuordnung soweit möglich wieder her
+            # (portal.db, alte Markierungen, adopt).
             return cls()
 
     def save(self, file: Path) -> None:

@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from owui_folder_sync.exitcodes import ExitCode
-from owui_folder_sync.reconcile import marker_of
 from tests.integration.conftest import Api, Env
 
 pytestmark = pytest.mark.integration
@@ -49,7 +48,7 @@ def test_adopt_folder_keeps_known_files(env: Env, api: Api) -> None:
     assert "IT Vertrieb [übernommen, Rechte]" in run.out
     kb = api.managed()["IT Vertrieb"]
     assert kb["id"] == kb_id
-    assert marker_of(kb["description"])
+    assert kb["description"] == ""  # nur Text aus der Konfiguration, keine Kennung
     group_id = api.groups()["IT-KB-Vertrieb"]["id"]
     assert [
         (g["principal_type"], g["principal_id"], g["permission"]) for g in kb["access_grants"]

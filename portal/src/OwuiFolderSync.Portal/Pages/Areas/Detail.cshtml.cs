@@ -137,7 +137,9 @@ public sealed class DetailModel(
             TempData["Error"] = "Der Bereich ist ausgeschaltet.";
             return RedirectToPage(new { id });
         }
-        var refused = store.QueueJob(id, UserName, TimeSpan.FromMinutes(options.Value.MinMinutesBetweenRuns));
+        // Der Mindestabstand bremst Bearbeiter, Admins dürfen jederzeit neu starten.
+        var minInterval = IsAdmin ? TimeSpan.Zero : TimeSpan.FromMinutes(options.Value.MinMinutesBetweenRuns);
+        var refused = store.QueueJob(id, UserName, minInterval);
         if (refused is not null)
         {
             TempData["Error"] = refused;
