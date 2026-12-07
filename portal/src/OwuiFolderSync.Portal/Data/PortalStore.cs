@@ -354,6 +354,18 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         return cmd.ExecuteNonQuery() > 0;
     }
 
+    /// <summary>Meldung an wartende Aufträge hängen, die vor <paramref name="before"/> angelegt wurden.</summary>
+    public int NoteQueuedBefore(DateTimeOffset before, string message)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE jobs SET message = $msg WHERE status = 'queued' AND requested_at < $before";
+        cmd.Parameters.AddWithValue("$msg", message);
+        cmd.Parameters.AddWithValue("$before",
+            before.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'", CultureInfo.InvariantCulture));
+        return cmd.ExecuteNonQuery();
+    }
+
     private static Job? GetJobIn(SqliteConnection conn, long id)
     {
         using var cmd = conn.CreateCommand();

@@ -29,6 +29,9 @@ class ApiKeyError(Exception):
     pass
 
 
+FIX_API_KEY = "Abhilfe: API-Key mit Set-OwuiApiKey.ps1 (Windows) bzw. store-api-key neu speichern."
+
+
 def _dpapi_unprotect(blob: bytes) -> bytes:  # pragma: no cover - nur unter Windows
     import ctypes  # noqa: PLC0415
     from ctypes import wintypes  # noqa: PLC0415
@@ -45,7 +48,12 @@ def _dpapi_unprotect(blob: bytes) -> bytes:  # pragma: no cover - nur unter Wind
         ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
     )
     if not ok:
-        raise ApiKeyError(f"DPAPI-Entschlüsselung fehlgeschlagen ({ctypes.get_last_error()})")  # type: ignore[attr-defined,unused-ignore]
+        code = ctypes.get_last_error()  # type: ignore[attr-defined,unused-ignore]
+        raise ApiKeyError(
+            f"API-Key lässt sich unter diesem Konto nicht entschlüsseln (DPAPI-Fehler {code}). "
+            "Meist wurde er unter einem anderen Konto gespeichert oder das Kennwort des Kontos "
+            f"wurde zurückgesetzt. {FIX_API_KEY}"
+        )
     try:
         return ctypes.string_at(blob_out.pbData, blob_out.cbData)
     finally:
@@ -87,13 +95,20 @@ def load_api_key(config: Config) -> str:
     file = Path(config.openwebui.api_key_file)
     try:
         raw = file.read_bytes()
+    except FileNotFoundError as exc:
+        raise ApiKeyError(f"API-Key fehlt: {file} gibt es nicht. {FIX_API_KEY}") from exc
+    except PermissionError as exc:
+        raise ApiKeyError(
+            f"API-Key-Datei nicht lesbar: {file}: kein Leserecht für dieses Konto. "
+            "Abhilfe: Rechte auf den Datenordner prüfen (Initialize-OwuiDataDir.ps1)."
+        ) from exc
     except OSError as exc:
         raise ApiKeyError(f"API-Key-Datei nicht lesbar: {file}: {exc}") from exc
     if os.name == "nt":  # pragma: no cover - nur unter Windows
         raw = _dpapi_unprotect(raw)
     key = raw.decode("utf-8", errors="strict").strip()
     if not key:
-        raise ApiKeyError(f"API-Key-Datei ist leer: {file}")
+        raise ApiKeyError(f"API-Key-Datei ist leer: {file}. {FIX_API_KEY}")
     return key
 
 

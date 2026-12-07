@@ -191,6 +191,59 @@ public sealed class SchedulerTests : IDisposable
     }
 
     [Fact]
+    public async Task Vanished_process_shows_its_last_output()
+    {
+        var area = CreateArea();
+        Store.QueueJob(area, "jemand", TimeSpan.Zero);
+        Sql("UPDATE jobs SET status = 'running', pid = 999");
+        Launcher.Output = "Traceback | MemoryError";
+        await Scheduler.TickAsync();
+        var job = Assert.Single(AllJobs());
+        Assert.Contains("Letzte Ausgabe (letzter-queued.txt): Traceback | MemoryError", job.Message);
+    }
+
+    [Fact]
+    public async Task Unclaimed_job_gets_output_of_failed_start_and_is_retried()
+    {
+        var area = CreateArea();
+        Store.QueueJob(area, "jemand", TimeSpan.Zero);
+        _factory.Time.Advance(TimeSpan.FromSeconds(5));
+        await Scheduler.TickAsync();
+        Assert.Equal(1, Launcher.Starts);
+        Assert.Null(Assert.Single(AllJobs()).Message);
+
+        // Prozess endet sofort, ohne den Auftrag zu nehmen (z. B. config.yaml fehlerhaft)
+        Launcher.Alive.Clear();
+        Launcher.Output = "Konfiguration ungültig: openwebui.url fehlt";
+        _factory.Time.Advance(TimeSpan.FromSeconds(30));
+        await Scheduler.TickAsync();
+        var job = Assert.Single(AllJobs());
+        Assert.Equal("queued", job.Status);
+        Assert.Contains("nicht übernommen", job.Message);
+        Assert.Contains("openwebui.url fehlt", job.Message);
+        Assert.Equal(2, Launcher.Starts);
+
+        // Ein Auftrag, der erst nach dem Start dazukam, bekommt keine Meldung
+        var other = CreateArea(name: "Vertrieb");
+        _factory.Time.Advance(TimeSpan.FromSeconds(5));
+        Store.QueueJob(other, "jemand", TimeSpan.Zero);
+        Launcher.Alive.Clear();
+        _factory.Time.Advance(TimeSpan.FromSeconds(5));
+        await Scheduler.TickAsync();
+        Assert.Null(AllJobs().Single(j => j.AreaId == other).Message);
+    }
+
+    [Fact]
+    public void Tail_keeps_last_non_empty_lines()
+    {
+        var lines = Enumerable.Range(1, 20).Select(i => i % 2 == 0 ? $"Zeile {i}" : "  ").ToList();
+        Assert.Equal("Zeile 6 | Zeile 8 | Zeile 10 | Zeile 12 | Zeile 14 | Zeile 16 | Zeile 18 | Zeile 20",
+            ProcessLauncher.Tail(lines));
+        Assert.Null(ProcessLauncher.Tail(["", " "]));
+        Assert.StartsWith("…", ProcessLauncher.Tail([new string('x', 5000)]));
+    }
+
+    [Fact]
     public async Task Cancel_queued_job_immediately_and_running_job_cooperatively_then_hard()
     {
         var area = CreateArea();

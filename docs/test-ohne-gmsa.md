@@ -4,7 +4,11 @@ Diese Anleitung baut owui-folder-sync und das Self-Service-Portal auf einem
 Test-Server auf. Statt eines gMSA wird ein **normales Domänenkonto mit
 Kennwort** verwendet. Die Skripte sind dieselben wie für den Betrieb; sie
 bekommen den Namen des Kontos (`-ServiceAccount`) und fragen das Kennwort nur
-dort ab, wo Windows es speichern muss (geplante Aufgaben, App-Pool).
+dort ab, wo Windows es speichern muss (API-Key, App-Pool).
+
+Der Sync wird hier gleich über das Portal betrieben: Der App-Pool startet die
+Läufe, geplante Aufgaben für den Sync braucht es nicht. Der erste Test läuft
+deshalb im Portal (Schritt 8), und das Portal zeigt dort auch, was fehlt.
 
 Hintergründe zu den einzelnen Schritten stehen in
 [installation-windows.md](installation-windows.md) und [portal.md](portal.md).
@@ -36,7 +40,7 @@ Im Beispiel heißen die Dinge so (bitte durch eure Namen ersetzen):
   `pypi.org` und `files.pythonhosted.org` (Pakete). Über einen Proxy vorher in
   derselben PowerShell `$env:HTTPS_PROXY = 'http://proxy:8080'` setzen. Im
   Betrieb braucht der Sync nur noch Open WebUI.
-- Für das Portal (Schritt 7) zusätzlich das
+- Für das Portal (Schritt 6) zusätzlich das
   [.NET 10 Hosting Bundle](https://dotnet.microsoft.com/download/dotnet/10.0),
   siehe dort.
 - Der Server erreicht die Test-Instanz von Open WebUI per HTTPS.
@@ -50,13 +54,12 @@ Details und der Weg ohne github.com (`-UvZip`):
 | --- | --- | --- |
 | 1 | Domänen-Admin | Dienstkonto und Gruppen bereitstellen |
 | 2 | Fileserver-Admin | Leserechte auf den Test-Ordnern |
-| 3 | lokaler Admin | Sync installieren (vier Skripte nacheinander) |
+| 3 | lokaler Admin | Sync installieren (drei Skripte nacheinander) |
 | 4 | Admin | `config.yaml` für die Test-Instanz von Open WebUI |
 | 5 | lokaler Admin | API-Key speichern |
-| 6 | Admin | Sync testen (Probelauf, echter Lauf) |
-| 7 | lokaler Admin | Portal installieren |
-| 8 | Domänen-Admin | SPN für Kerberos (für den ersten Test optional) |
-| 9 | Admin und Bearbeiter | Portal testen |
+| 6 | lokaler Admin | Portal installieren |
+| 7 | Domänen-Admin | SPN für Kerberos (für den ersten Test optional) |
+| 8 | Admin und Bearbeiter | Portal und Sync testen |
 
 ## 1. Dienstkonto und Gruppen
 
@@ -88,7 +91,7 @@ Unterordner.
 
 Auf dem Test-Server in einer PowerShell „Als Administrator ausführen“, im
 Ordner `deploy\windows` des entpackten Repositorys. Die Installation besteht
-aus vier Skripten, die nacheinander laufen. Jedes macht einen Schritt, zeigt,
+aus drei Skripten, die nacheinander laufen. Jedes macht einen Schritt, zeigt,
 was es wohin schreibt, und nennt am Ende den nächsten Aufruf. Jedes lässt sich
 gefahrlos erneut ausführen. Die Ordner stehen bei jedem Aufruf ausdrücklich da:
 
@@ -129,18 +132,9 @@ dauert beim ersten Mal ein paar Minuten.
 Legt `$data` und `$data\logs` an. Zugriff haben nur SYSTEM, Administratoren und
 das Dienstkonto (Ändern). Legt `config.yaml` aus der Vorlage an (das Konto darf
 sie nur lesen), registriert die Ereignisquelle „owui-folder-sync“ und gibt dem
-Konto lokal „Anmelden als Batchauftrag“ (für die geplanten Aufgaben). Wird
+Konto lokal „Anmelden als Batchauftrag“ (für das Speichern des API-Keys und
+die Aufgabe „Ueberwachung“). Wird
 dieses Recht per GPO verwaltet, das Konto bzw. die Lesegruppe dort eintragen.
-
-### 3d. Geplante Aufgaben
-
-```powershell
-.\Register-OwuiSyncTasks.ps1 -InstallDir $install -DataDir $data -ServiceAccount $konto
-```
-
-Fragt das Kennwort des Kontos ab (die Aufgabenplanung speichert es selbst) und
-legt unter `\owui-folder-sync\` zwei Aufgaben an: „Synchronisation“ (täglich,
-noch **ausgeschaltet**) und „Probelauf“ (nur von Hand, ändert nichts).
 
 ## 4. Konfiguration
 
@@ -148,7 +142,7 @@ noch **ausgeschaltet**) und „Probelauf“ (nur von Hand, ändert nichts).
 **Test-Instanz** von Open WebUI und einen kleinen Test-Ordner unter `sources`
 (im Beispiel `\\fs01\Test\Handbuch`). Solange das Portal noch nicht installiert
 ist, braucht `config.yaml` mindestens einen Eintrag. `\\fs01\Test\Technik` kommt
-in Schritt 9 als Bereich über das Portal dazu und darf deshalb nicht auch in
+in Schritt 8 als Bereich über das Portal dazu und darf deshalb nicht auch in
 `config.yaml` stehen (Ordner dürfen sich nicht überschneiden). Prüfen:
 
 ```powershell
@@ -164,31 +158,13 @@ $cred = Get-Credential $konto
 ```
 
 Das Skript braucht das Kennwort, weil es den Key unter dem Dienstkonto
-verschlüsselt. `$cred` in derselben PowerShell offen lassen, Schritt 7 braucht
+verschlüsselt. `$cred` in derselben PowerShell offen lassen, Schritt 6 braucht
 es wieder. Es fragt den API-Key verdeckt ab und speichert ihn so, dass nur
 `svc-owui-sync` ihn entschlüsseln kann. Wird das Kennwort des Kontos später von
 einem Admin **zurückgesetzt** (nicht regulär geändert), diesen Schritt
 wiederholen.
 
-## 6. Sync testen
-
-```powershell
-.\Test-OwuiFolderSync.ps1 -ServiceAccount 'FIRMA\svc-owui-sync' -TestEventLog -RunPlan
-```
-
-Prüft Installation, Rechte, Ereignisprotokoll, API-Key und startet einen
-Probelauf unter dem Konto. Der Probelauf ändert nichts. Das Ergebnis steht in
-`C:\ProgramData\owui-folder-sync\logs\letzter-plan.txt`. Danach ein echter Lauf
-gegen die Test-Instanz:
-
-```powershell
-.\Test-OwuiFolderSync.ps1 -ServiceAccount 'FIRMA\svc-owui-sync' -RunSync
-```
-
-Die weiteren Punkte der [Abnahme-Checkliste](installation-windows.md#schritt-6-abnahme)
-gelten genauso. Nur die gMSA-Punkte entfallen.
-
-## 7. Portal installieren
+## 6. Portal installieren
 
 Voraussetzungen:
 
@@ -224,13 +200,11 @@ startet die Synchronisation. Dazu die Website mit nur Windows-Authentifizierung.
 Es schreibt `appsettings.Production.json`, ergänzt `config.yaml` um den
 Abschnitt `portal` und legt `portal.db` an.
 
-Die Uhrzeit der täglichen Aufgabe „Synchronisation“ übernimmt es als Zeitplan
-„Gesamtlauf“ und schaltet die Aufgabe aus. Da sie im Test noch aus war, ist
-auch der Zeitplan zunächst aus. Dazu kommt die Aufgabe „Ueberwachung“, die
-stündlich prüft, ob die Zeitsteuerung läuft (Ereignis 2010). Am Ende ruft das
-Skript die Seite einmal auf.
+Dazu kommt die Aufgabe „Ueberwachung“, die stündlich prüft, ob die
+Zeitsteuerung läuft (Ereignis 2010). Am Ende ruft das Skript die Seite einmal
+auf.
 
-## 8. SPN für Kerberos
+## 7. SPN für Kerberos
 
 Ohne SPN funktioniert die Anmeldung trotzdem, dann über NTLM. Für den ersten
 Test reicht das. Damit es so läuft wie später im Betrieb (Kerberos), setzt ein
@@ -249,7 +223,7 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
 - Prüfen: Seite im Browser öffnen, dann in einer Eingabeaufforderung `klist`.
   Dort muss ein Ticket für `HTTP/owui-test.firma.local` stehen.
 
-## 9. Portal testen
+## 8. Portal und Sync testen
 
 1. **Als Admin** (Mitglied von `OWUI-Sync-Admins`) `https://owui-test.firma.local`
    öffnen. Oben stehen „Zeitpläne“, „Verlauf“, „Protokoll“ und „Neuer Bereich“.
@@ -261,26 +235,32 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
    `echo %OWUI_SYNC_ENTRY% %OWUI_SYNC_STATUS%> C:\ProgramData\owui-folder-sync\logs\hook-test.txt`.
    Speichern, dann den Bereich erneut öffnen: „Konfiguration prüfen“ muss
    „gültig“ melden.
-3. **Als Bearbeiter** (Testkonto in `FIRMA\Test-Pflege`) anmelden. Der Bereich
+3. **Erster Lauf, Vorschau:** Im Bereich „Vorschau“ klicken. Die Vorschau
+   läuft unter dem Dienstkonto, fragt Open WebUI ab und ändert nichts. Damit
+   ist sie der erste Test von Leserechten, API-Key und Verbindung. Klappt
+   etwas nicht, steht dort, was fehlt und was zu tun ist (siehe
+   [Fehlersuche](#fehlersuche)).
+4. **Als Bearbeiter** (Testkonto in `FIRMA\Test-Pflege`) anmelden. Der Bereich
    erscheint mit den erkannten Unterordnern. Einen Unterordner ausschalten, die
    Ausschlussliste ändern, „Vorschau“ ansehen.
-4. **„Jetzt replizieren“:** Nach kurzer Zeit steht die Sofort-Replikation auf
+5. **„Jetzt replizieren“:** Nach kurzer Zeit steht die Sofort-Replikation auf
    „fertig“ (Seite neu laden). In Open WebUI sind die Sammlungen da, die
-   ausgeschaltete fehlt bzw. ist als verwaist markiert.
-5. **Abbrechen:** Unter „Zeitpläne“ „Gesamtlauf jetzt starten“ und gleich
+   ausgeschaltete fehlt bzw. ist als verwaist markiert. Schlägt der Lauf fehl,
+   steht die Meldung am Auftrag.
+6. **Abbrechen:** Unter „Zeitpläne“ „Gesamtlauf jetzt starten“ und gleich
    danach in der Warteschlange „Abbrechen“. Der Auftrag endet nach der
    Sammlung, die gerade läuft, mit „abgebrochen (im Portal)“.
-6. **Zeitplan:** Als Admin einen Zeitplan für den Bereich anlegen, zwei Minuten
+7. **Zeitplan:** Als Admin einen Zeitplan für den Bereich anlegen, zwei Minuten
    in der Zukunft. Zum Termin erscheint ein Auftrag mit Auslöser „Zeitplan“ und
-   wird abgearbeitet. Danach den Zeitplan „Gesamtlauf“ auf die gewünschte
-   Uhrzeit stellen und einschalten.
-7. **Recycling:** Einen Gesamtlauf starten und, während er läuft, im
+   wird abgearbeitet. Danach einen Zeitplan für den Gesamtlauf zur gewünschten
+   Uhrzeit anlegen; er erfasst auch den Eintrag aus `config.yaml`.
+8. **Recycling:** Einen Gesamtlauf starten und, während er läuft, im
    IIS-Manager den App-Pool recyceln. Der Lauf läuft weiter und endet mit
    „fertig“; das Lebenszeichen unter „Zeitpläne“ ist danach wieder aktuell.
-8. **Verlauf und Protokoll** (als Admin): Läufe mit Auslöser
+9. **Verlauf und Protokoll** (als Admin): Läufe mit Auslöser
    „Sofort-Replikation“ bzw. „Zeitplan“ und dem Benutzer, im Protokoll die
    Änderungen des Bearbeiters, Abbrüche und Zeitpläne.
-9. Ein Konto ohne passende Gruppe sieht keine Bereiche.
+10. Ein Konto ohne passende Gruppe sieht keine Bereiche.
 
 ## Fehlersuche
 
@@ -290,20 +270,21 @@ setspn -S HTTP/owui-test.firma.local FIRMA\svc-owui-sync
 | HTTP 503 | App-Pool gestoppt, meist falsches Kennwort: `Install-OwuiPortal.ps1` mit richtigem `$cred` erneut ausführen. |
 | Browser fragt nach Kennwort | Name nicht in der Zone „Lokales Intranet“, oder SPN doppelt bzw. auf dem falschen Konto (`setspn -Q`). |
 | Admin-Menü fehlt | Konto nicht in `OWUI-Sync-Admins` oder seit der Aufnahme nicht neu angemeldet. Gruppenname in `appsettings.Production.json` prüfen. |
-| „Ordner nicht gefunden oder nicht erreichbar“ | Dienstkonto hat keine Leserechte auf dem Ordner (Schritt 2). |
-| Sofort-Replikation bleibt auf „wartet“ | Unter „Zeitpläne“ das Lebenszeichen prüfen. Ist es alt, läuft der App-Pool nicht (Kennwort, Ereignisprotokoll „Anwendung“). Sonst `logs\letzter-queued.txt` ansehen; dort steht, warum der Sync nicht startet. |
+| „Ordner nicht gefunden oder nicht erreichbar“ | Dienstkonto hat keine Leserechte auf Freigabe oder Ordner (Schritt 2). |
+| „API-Key fehlt“ oder „lässt sich nicht entschlüsseln“ | Schritt 5 wiederholen. „Nicht entschlüsseln“ heißt meist: unter einem anderen Konto gespeichert oder Kennwort zurückgesetzt. |
+| „API-Key ungültig oder Dienstkonto ohne Admin-Rolle“ | In Open WebUI mit einem Admin-Konto einen API-Key erzeugen (API-Keys müssen eingeschaltet sein), Schritt 5 wiederholen. |
+| „Open WebUI nicht erreichbar“ | `openwebui.url` in `config.yaml`, Firewall, Proxy und Zertifikat prüfen. |
+| Auftrag bleibt auf „wartet“ | Unter „Zeitpläne“ das Lebenszeichen prüfen. Ist es alt, läuft der App-Pool nicht (Kennwort, Ereignisprotokoll „Anwendung“). Startet der Sync, nimmt den Auftrag aber nicht an (z. B. `config.yaml` fehlerhaft), steht am Auftrag „beim letzten Start nicht übernommen“ mit den letzten Zeilen aus `logs\letzter-queued.txt`. |
 | Zeitplan löst nicht aus | Zeitplan und Bereich eingeschaltet? Zeiten sind Ortszeit des Servers. Ein Termin vor dem Anlegen oder Ändern des Zeitplans wird nicht nachgeholt. |
-| Aufgaben starten nicht, `0x80070569` | „Anmelden als Batchauftrag“ wird per GPO überschrieben: Konto oder Lesegruppe in der GPO ergänzen. |
+| API-Key speichern oder „Ueberwachung“ scheitert mit `0x80070569` | „Anmelden als Batchauftrag“ wird per GPO überschrieben: Konto oder Lesegruppe in der GPO ergänzen. |
 
 ## Kennwort ändern
 
-Das Kennwort steckt in den Aufgaben (Synchronisation, Probelauf, Ueberwachung)
-und im App-Pool. Nach einer Änderung
-beide Installationsskripte mit dem neuen Kennwort erneut ausführen:
+Das Kennwort steckt im App-Pool und in der Aufgabe „Ueberwachung“. Nach einer
+Änderung das Portal-Skript mit dem neuen Kennwort erneut ausführen:
 
 ```powershell
 $cred = Get-Credential 'FIRMA\svc-owui-sync'
-.\Register-OwuiSyncTasks.ps1 -InstallDir $install -DataDir $data -ServiceAccount $konto -Credential $cred
 .\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath C:\Install\owui-portal -HostName owui-test.firma.local `
     -CertificateThumbprint <Fingerabdruck>
 ```

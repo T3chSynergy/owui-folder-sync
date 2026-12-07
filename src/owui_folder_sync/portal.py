@@ -258,7 +258,8 @@ def claim_next_job(conn: sqlite3.Connection) -> Job | None:
             conn.execute("COMMIT")
             return None
         conn.execute(
-            "UPDATE jobs SET status = ?, started_at = ?, pid = ? WHERE status = ? AND area_id IS ?",
+            "UPDATE jobs SET status = ?, started_at = ?, pid = ?, message = NULL "
+            "WHERE status = ? AND area_id IS ?",
             (JobStatus.RUNNING, now(), os.getpid(), JobStatus.QUEUED, row["area_id"]),
         )
         conn.execute("COMMIT")

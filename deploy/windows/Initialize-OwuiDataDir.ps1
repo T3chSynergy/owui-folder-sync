@@ -104,4 +104,6 @@ Write-OwuiInfo 'Wird dieses Recht per GPO verwaltet, das Dienstkonto dort eintra
 Write-Host ''
 Write-OwuiInfo "Jetzt $configFile anpassen und prüfen:"
 Write-OwuiInfo "  & '$toolExe' --config '$configFile' validate"
-Write-OwuiInfo "Nächster Schritt: .\Register-OwuiSyncTasks.ps1 -InstallDir '$InstallDir' -DataDir '$DataDir' -ServiceAccount '$($svc.Account)'"
+Write-OwuiInfo 'Danach den API-Key speichern: .\Set-OwuiApiKey.ps1'
+Write-OwuiInfo 'Mit Portal: dann .\Install-OwuiPortal.ps1 (startet die Läufe selbst).'
+Write-OwuiInfo "Ohne Portal: dann .\Register-OwuiSyncTasks.ps1 -InstallDir '$InstallDir' -DataDir '$DataDir' -ServiceAccount '$($svc.Account)'"

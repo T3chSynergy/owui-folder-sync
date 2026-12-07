@@ -127,7 +127,13 @@ Der arbeitet alle wartenden Aufträge nacheinander ab.
   Minuten (Vorgabe 10) noch nicht, beendet das Portal den Prozess hart. Ein
   abgebrochener Lauf markiert nichts als verwaist.
 - **Abgestürzter Sync**: Ist der Prozess eines laufenden Auftrags verschwunden,
-  markiert die Zeitsteuerung den Auftrag als „abgebrochen“.
+  markiert die Zeitsteuerung den Auftrag als „abgebrochen“ und hängt die
+  letzten Zeilen seiner Ausgabe an die Meldung.
+- **Sync startet, nimmt aber nichts an**: Endet der Prozess, ohne die Aufträge
+  zu übernehmen, die schon vor seinem Start warteten (z. B. `config.yaml`
+  fehlerhaft, Sperre nicht frei), bleiben sie in der Warteschlange und werden
+  erneut versucht. Am Auftrag steht dann „beim letzten Start nicht übernommen“
+  mit den letzten Zeilen der Ausgabe.
 
 Die Ausgabe des zuletzt gestarteten Syncs steht in
 `C:\ProgramData\owui-folder-sync\logs\letzter-queued.txt`, die ausführliche

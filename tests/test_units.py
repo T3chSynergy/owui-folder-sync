@@ -362,7 +362,10 @@ def test_api_key_from_env_and_file(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         tmp_path, [{"name": "A", "path": "/a", "mode": "folder", "read_groups": ["G"]}]
     )
     monkeypatch.delenv(runtime.API_KEY_ENV, raising=False)
-    with pytest.raises(runtime.ApiKeyError):
+    with pytest.raises(runtime.ApiKeyError, match=r"API-Key fehlt: .*Set-OwuiApiKey\.ps1"):
+        runtime.load_api_key(config)
+    Path(config.openwebui.api_key_file).write_bytes(b" \n")
+    with pytest.raises(runtime.ApiKeyError, match=r"leer.*Set-OwuiApiKey\.ps1"):
         runtime.load_api_key(config)
     runtime.store_api_key(config, " sk-123 \n")
     assert runtime.load_api_key(config) == "sk-123"

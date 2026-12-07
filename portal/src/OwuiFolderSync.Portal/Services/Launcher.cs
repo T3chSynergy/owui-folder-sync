@@ -16,6 +16,9 @@ public interface ISyncLauncher
 
     /// <summary>Beendet den Prozess samt Kindprozessen (harter Abbruch).</summary>
     bool Kill(int pid);
+
+    /// <summary>Letzte Zeilen der Ausgabe des zuletzt gestarteten Syncs, oder null.</summary>
+    string? LastOutput();
 }
 
 /// <summary>Ergebnis eines Starts; Pid ist der gestartete Prozess (unter Windows cmd.exe).</summary>
@@ -29,6 +32,10 @@ public sealed record LaunchResult(bool Ok, int Pid, string Message);
 /// </summary>
 public sealed class ProcessLauncher(IOptions<PortalOptions> options, ILogger<ProcessLauncher> log) : ISyncLauncher
 {
+    public const string OutputFile = "letzter-queued.txt";
+    private const int TailLines = 8;
+    private const int TailChars = 1200;
+
     // Schutz gegen wiederverwendete Prozess-IDs: nur Sync (Python) und die startende Shell zählen.
     private static readonly string[] SyncProcessNames = ["python", "owui-folder-sync", "cmd", "sh"];
 
@@ -39,9 +46,9 @@ public sealed class ProcessLauncher(IOptions<PortalOptions> options, ILogger<Pro
         {
             return new LaunchResult(false, 0, "Portal:SyncExecutable ist nicht eingerichtet.");
         }
-        var logDir = o.LogDirectory ?? Path.Combine(Path.GetDirectoryName(o.SyncConfig ?? o.Database) ?? ".", "logs");
+        var logDir = LogDirectory(o);
         Directory.CreateDirectory(logDir);
-        var output = Path.Combine(logDir, "letzter-queued.txt");
+        var output = Path.Combine(logDir, OutputFile);
         var config = string.IsNullOrWhiteSpace(o.SyncConfig) ? "" : $" --config \"{o.SyncConfig}\"";
         var wait = Math.Max(1, o.WaitForLockMinutes);
         if (!OperatingSystem.IsWindows())
@@ -93,6 +100,34 @@ public sealed class ProcessLauncher(IOptions<PortalOptions> options, ILogger<Pro
         using var p = Process.Start(psi);
         log.LogInformation("Sync gestartet (Prozess {Pid})", p?.Id);
         return new LaunchResult(p is not null, p?.Id ?? 0, $"Prozess {p?.Id}");
+    }
+
+    private static string LogDirectory(PortalOptions o) =>
+        o.LogDirectory ?? Path.Combine(Path.GetDirectoryName(o.SyncConfig ?? o.Database) ?? ".", "logs");
+
+    public string? LastOutput()
+    {
+        var file = Path.Combine(LogDirectory(options.Value), OutputFile);
+        try
+        {
+            return Tail(File.ReadAllLines(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Die letzten Zeilen mit Inhalt, zu einer Zeile zusammengefasst und gekürzt.</summary>
+    public static string? Tail(IEnumerable<string> lines)
+    {
+        var last = lines.Select(l => l.Trim()).Where(l => l.Length > 0).TakeLast(TailLines).ToList();
+        if (last.Count == 0)
+        {
+            return null;
+        }
+        var text = string.Join(" | ", last);
+        return text.Length <= TailChars ? text : "…" + text[^TailChars..];
     }
 
     public bool IsAlive(int pid)

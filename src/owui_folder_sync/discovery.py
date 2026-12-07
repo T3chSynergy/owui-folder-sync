@@ -78,7 +78,11 @@ def discover(config: Config, skip: dict[str, str] | None = None) -> Discovery:
         try:
             if not root.is_dir():
                 result.unreachable.append(
-                    Unreachable(src, f"Ordner nicht gefunden oder nicht erreichbar: {src.path}")
+                    Unreachable(
+                        src,
+                        f"Ordner nicht gefunden oder nicht erreichbar: {src.path}. Pfad prüfen "
+                        "und dem Dienstkonto Leserechte auf Freigabe und Ordner geben.",
+                    )
                 )
                 continue
             if src.mode is Mode.FOLDER:
@@ -90,7 +94,13 @@ def discover(config: Config, skip: dict[str, str] | None = None) -> Discovery:
                 (c for c in root.iterdir() if c.is_dir()), key=lambda c: c.name.lower()
             )
         except OSError as exc:
-            result.unreachable.append(Unreachable(src, f"Ordner nicht lesbar: {src.path}: {exc}"))
+            result.unreachable.append(
+                Unreachable(
+                    src,
+                    f"Ordner nicht lesbar: {src.path}: {exc}. Dem Dienstkonto Leserechte auf "
+                    "Freigabe und Ordner geben.",
+                )
+            )
             continue
         for child in children:
             if child.name.startswith((".", "~$")) or src.is_excluded(child.name):
