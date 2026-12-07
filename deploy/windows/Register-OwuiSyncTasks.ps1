@@ -132,7 +132,7 @@ if (Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $defaults.QueueTask
     Write-OwuiOk "$($defaults.QueueTaskName): entfernt (Aufträge startet jetzt das Portal)"
 }
 
-Write-OwuiInfo ''
+Write-Host ''
 Write-OwuiInfo 'Nächste Schritte:'
 if ($svc.IsGmsa) {
     Write-OwuiInfo "  API-Key speichern: .\Set-OwuiApiKey.ps1 -GmsaAccount '$($svc.Account)'"

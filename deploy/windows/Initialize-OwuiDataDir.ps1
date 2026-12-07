@@ -101,7 +101,7 @@ else {
 }
 Write-OwuiInfo 'Wird dieses Recht per GPO verwaltet, das Dienstkonto dort eintragen.'
 
-Write-OwuiInfo ''
+Write-Host ''
 Write-OwuiInfo "Jetzt $configFile anpassen und prüfen:"
 Write-OwuiInfo "  & '$toolExe' --config '$configFile' validate"
 Write-OwuiInfo "Nächster Schritt: .\Register-OwuiSyncTasks.ps1 -InstallDir '$InstallDir' -DataDir '$DataDir' -ServiceAccount '$($svc.Account)'"
