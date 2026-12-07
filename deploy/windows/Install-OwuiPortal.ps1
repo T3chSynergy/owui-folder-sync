@@ -29,17 +29,22 @@
     5. App-Pool "owui-folder-sync-portal": ohne .NET-CLR, Identität = Dienstkonto,
        Benutzerprofil laden (für DPAPI beim Sync), Dauerbetrieb: startMode
        AlwaysRunning, kein Leerlauf-Timeout, kein zeitgesteuertes Recycling.
-    6. Website "owui-folder-sync" mit HTTPS-Bindung (Zertifikat aus dem
-       Speicher "Eigene Zertifikate" des Computers), preloadEnabled (startet die
-       Anwendung ohne ersten Aufruf), nur Windows-Authentifizierung, Kerberos über
-       die Anmeldedaten des App-Pools (useAppPoolCredentials).
+    6. Entweder als Anwendung in einer vorhandenen Website (-SiteName, z. B.
+       https://server.firma.local/owui-sync/): Bindungen und Zertifikat der
+       Site bleiben unverändert, Kerberos läuft wie bei der Site.
+       Oder als eigene Website "owui-folder-sync" (-HostName) mit HTTPS-Bindung
+       (Zertifikat aus "Eigene Zertifikate" des Computers, -CertificateThumbprint),
+       Kerberos über die Anmeldedaten des App-Pools (useAppPoolCredentials).
+       Beides mit preloadEnabled (startet die Anwendung ohne ersten Aufruf) und
+       nur Windows-Authentifizierung.
     7. Zeitsteuerung übernehmen: Uhrzeit der täglichen Aufgabe
        "\owui-folder-sync\Synchronisation" als Zeitplan "Gesamtlauf" anlegen und die
        Aufgabe ausschalten (nicht mit -KeepWindowsTask). Aufgabe "Sofort" früherer
        Versionen entfernen. Aufgabe "\owui-folder-sync\Ueberwachung" anlegen:
        stündlich "portal check-scheduler" (Ereignis 2010, wenn die Zeitsteuerung
        steht).
-    8. SPN prüfen und den Befehl für die Domänen-Admins ausgeben.
+    8. Nur bei eigener Website: SPN prüfen und den Befehl für die Domänen-Admins
+       ausgeben.
 
     Das Portal selbst wird nicht hier gebaut. Den Stand erzeugt
     "dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o <Ordner>"
@@ -55,19 +60,30 @@
 .PARAMETER PortalPath
     Ordner mit dem veröffentlichten Portal (enthält OwuiFolderSync.Portal.dll).
 
+.PARAMETER SiteName
+    Vorhandene Website im IIS, in der das Portal als Anwendung angelegt wird,
+    z. B. "Default Web Site". Bindungen, Zertifikat und die übrigen Anwendungen
+    der Site bleiben unverändert. Ohne -SiteName legt das Skript eine eigene
+    Website an (-HostName).
+
+.PARAMETER AppPath
+    Mit -SiteName: Pfad der Anwendung in der Site. Vorgabe: /owui-sync.
+
 .PARAMETER HostName
-    DNS-Name des Portals, z. B. "owui-sync.firma.local". Für diesen Namen wird
-    die HTTPS-Bindung angelegt und der SPN HTTP/<HostName> gebraucht.
+    Ohne -SiteName: DNS-Name der eigenen Website, z. B. "owui-sync.firma.local".
+    Für diesen Namen wird die Bindung angelegt und der SPN HTTP/<HostName>
+    gebraucht. Mit -SiteName optional: Name für die Adresse am Ende (Vorgabe:
+    Hostname aus der Bindung der Site, sonst der FQDN des Servers).
 
 .PARAMETER CertificateThumbprint
-    Fingerabdruck des Zertifikats für HostName (Cert:\LocalMachine\My).
-    Ohne Angabe nur mit -AllowHttp (Test-Server, CI).
+    Nur eigene Website: Fingerabdruck des Zertifikats für HostName
+    (Cert:\LocalMachine\My). Ohne Angabe nur mit -AllowHttp (Test-Server, CI).
 
 .PARAMETER Port
-    Port der Bindung. Vorgabe: 443 (mit -AllowHttp: 80).
+    Nur eigene Website: Port der Bindung. Vorgabe: 443 (mit -AllowHttp: 80).
 
 .PARAMETER AllowHttp
-    Nur für Test-Server und CI: HTTP-Bindung statt HTTPS.
+    Nur eigene Website, nur für Test-Server und CI: HTTP-Bindung statt HTTPS.
 
 .PARAMETER AdminGroups
     Windows-Gruppen der Portal-Admins, z. B. 'FIRMA\OWUI-Sync-Admins'.
@@ -88,8 +104,17 @@
 
 .EXAMPLE
     .\Install-OwuiPortal.ps1 -ServiceAccountCredential (Get-Credential 'FIRMA\svc-owui-sync') `
+        -PortalPath C:\Temp\owui-portal -SiteName 'Default Web Site' -AppPath /owui-sync `
+        -AdminGroups 'FIRMA\OWUI-Sync-Admins'
+
+    Als Anwendung in einer vorhandenen Website.
+
+.EXAMPLE
+    .\Install-OwuiPortal.ps1 -ServiceAccountCredential (Get-Credential 'FIRMA\svc-owui-sync') `
         -PortalPath C:\Temp\owui-portal -HostName owui-sync.firma.local `
         -CertificateThumbprint 3A1F... -AdminGroups 'FIRMA\OWUI-Sync-Admins'
+
+    Als eigene Website mit eigenem DNS-Namen.
 #>
 [CmdletBinding(DefaultParameterSetName = 'Gmsa')]
 param(
@@ -102,7 +127,10 @@ param(
     [Parameter(Mandatory)]
     [string] $PortalPath,
 
-    [Parameter(Mandatory)]
+    [string] $SiteName,
+
+    [string] $AppPath = '/owui-sync',
+
     [string] $HostName,
 
     [string] $CertificateThumbprint,
@@ -135,10 +163,26 @@ $ProgressPreference = 'SilentlyContinue'
 Import-Module (Join-Path $PSScriptRoot 'OwuiFolderSync.Deploy.psm1') -Force
 $defaults = Get-OwuiDefault
 
-if (-not $CertificateThumbprint -and -not $AllowHttp) {
-    throw 'Ohne -CertificateThumbprint nur mit -AllowHttp (Test-Server). Im Betrieb immer HTTPS verwenden.'
+if ($SiteName) {
+    if ($CertificateThumbprint -or $AllowHttp -or $Port) {
+        throw ('-CertificateThumbprint, -AllowHttp und -Port gelten nur für eine eigene Website. ' +
+            'Mit -SiteName bleiben Bindungen und Zertifikat der Site unverändert.')
+    }
+    $appName = $AppPath.Trim('/')
+    if ($appName -notmatch '^[A-Za-z0-9._-]+$') {
+        throw "-AppPath '$AppPath' ist ungültig. Erlaubt ist ein Pfadteil wie /owui-sync."
+    }
 }
-if ($Port -eq 0) { $Port = if ($CertificateThumbprint) { 443 } else { 80 } }
+else {
+    if (-not $HostName) {
+        throw ('Entweder -SiteName (Anwendung in einer vorhandenen Website) oder -HostName ' +
+            '(eigene Website) angeben.')
+    }
+    if (-not $CertificateThumbprint -and -not $AllowHttp) {
+        throw 'Ohne -CertificateThumbprint nur mit -AllowHttp (Test-Server). Im Betrieb immer HTTPS verwenden.'
+    }
+    if ($Port -eq 0) { $Port = if ($CertificateThumbprint) { 443 } else { 80 } }
+}
 
 $PortalPath = (Resolve-Path -LiteralPath $PortalPath).Path
 if (-not (Test-Path -LiteralPath (Join-Path $PortalPath 'OwuiFolderSync.Portal.dll'))) {
@@ -192,7 +236,6 @@ Import-Module WebAdministration
 # 2. Programmdateien ----------------------------------------------------------
 Write-OwuiStep "Programmdateien nach $portalDir"
 $pool = $defaults.PortalAppPool
-$site = $defaults.PortalSiteName
 $poolExists = Test-Path "IIS:\AppPools\$pool"
 # Ein laufender Sync ist ein eigener Prozess und läuft beim Anhalten des App-Pools weiter.
 if ($poolExists -and (Get-WebAppPoolState -Name $pool).Value -eq 'Started') {
@@ -277,47 +320,96 @@ else {
 }
 Write-OwuiOk "läuft als $($svc.Account), ohne .NET-CLR, Benutzerprofil wird geladen, dauerhaft aktiv."
 
-# 6. Website ------------------------------------------------------------------
-Write-OwuiStep "Website '$site'"
-$protocol = if ($CertificateThumbprint) { 'https' } else { 'http' }
-if (-not (Test-Path "IIS:\Sites\$site")) {
-    New-Website -Name $site -PhysicalPath $portalDir -ApplicationPool $pool -HostHeader $HostName -Port $Port `
-        -Ssl:($protocol -eq 'https') | Out-Null
-    # New-Website legt bei -Ssl die Bindung mit SNI-Flag 0 an; SNI (1) erlaubt mehrere Zertifikate je IP.
-}
-else {
-    Set-ItemProperty "IIS:\Sites\$site" -Name physicalPath -Value $portalDir
-    Set-ItemProperty "IIS:\Sites\$site" -Name applicationPool -Value $pool
-}
-$binding = Get-WebBinding -Name $site -Protocol $protocol -HostHeader $HostName -Port $Port
-if (-not $binding) {
-    New-WebBinding -Name $site -Protocol $protocol -HostHeader $HostName -Port $Port -SslFlags ([int]($protocol -eq 'https')) | Out-Null
-    $binding = Get-WebBinding -Name $site -Protocol $protocol -HostHeader $HostName -Port $Port
-}
-if ($protocol -eq 'https') {
-    $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$CertificateThumbprint" -ErrorAction SilentlyContinue
-    if (-not $cert) { throw "Zertifikat $CertificateThumbprint nicht in Cert:\LocalMachine\My gefunden." }
-    $binding.AddSslCertificate($CertificateThumbprint, 'My')
-    Write-OwuiOk "https://$HostName`:$Port mit Zertifikat $($cert.Subject)"
-}
-else {
-    Write-Warning "Nur HTTP (http://$HostName`:$Port). Im Betrieb HTTPS mit -CertificateThumbprint verwenden."
-}
-
-# Anwendung beim Start des App-Pools laden (Anwendungsinitialisierung), nicht erst beim ersten Aufruf.
-Set-ItemProperty "IIS:\Sites\$site" -Name applicationDefaults.preloadEnabled -Value $true
-
+# 6. Website bzw. Anwendung ---------------------------------------------------
 $auth = 'system.webServer/security/authentication'
 $psPath = 'MACHINE/WEBROOT/APPHOST'
-Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/anonymousAuthentication" -Name enabled -Value $false
-Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/windowsAuthentication" -Name enabled -Value $true
-# Kerberos-Tickets mit dem Schlüssel des Dienstkontos entschlüsseln (SPN liegt auf dem Konto).
-Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/windowsAuthentication" -Name useAppPoolCredentials -Value $true
-Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/windowsAuthentication" -Name useKernelMode -Value $true
+if ($SiteName) {
+    Write-OwuiStep "Anwendung '/$appName' in der Website '$SiteName'"
+    if (-not (Test-Path "IIS:\Sites\$SiteName")) {
+        $names = (Get-Website | ForEach-Object { $_.Name }) -join ', '
+        throw "Die Website '$SiteName' gibt es nicht. Vorhanden: $names"
+    }
+    if (Get-WebVirtualDirectory -Site $SiteName -Name $appName) {
+        throw "In '$SiteName' gibt es '/$appName' schon als virtuelles Verzeichnis. Bitte anderen -AppPath wählen."
+    }
+    $appItem = "IIS:\Sites\$SiteName\$appName"
+    if (-not (Get-WebApplication -Site $SiteName -Name $appName)) {
+        New-WebApplication -Site $SiteName -Name $appName -PhysicalPath $portalDir -ApplicationPool $pool | Out-Null
+        Write-OwuiOk "Anwendung /$appName angelegt."
+    }
+    else {
+        Set-ItemProperty $appItem -Name physicalPath -Value $portalDir
+        Set-ItemProperty $appItem -Name applicationPool -Value $pool
+        Write-OwuiOk "Anwendung /$appName ist vorhanden, Pfad und App-Pool gesetzt."
+    }
+    # Anwendung beim Start des App-Pools laden, nicht erst beim ersten Aufruf.
+    Set-ItemProperty $appItem -Name preloadEnabled -Value $true
+    $location = "$SiteName/$appName"
+
+    # Adresse aus der Bindung der Site (HTTPS bevorzugt)
+    $binding = @(Get-WebBinding -Name $SiteName | Where-Object { $_.protocol -in 'https', 'http' } |
+            Sort-Object { $_.protocol -ne 'https' }) | Select-Object -First 1
+    if (-not $binding) { throw "Die Website '$SiteName' hat keine HTTP- oder HTTPS-Bindung." }
+    $protocol = $binding.protocol
+    $parts = $binding.bindingInformation.Split(':')
+    $Port = [int]$parts[1]
+    if (-not $HostName) {
+        $HostName = if ($parts[2]) { $parts[2] } else { [Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName }
+    }
+    $isDefaultPort = ($protocol -eq 'https' -and $Port -eq 443) -or ($protocol -eq 'http' -and $Port -eq 80)
+    $baseUrl = if ($isDefaultPort) { "${protocol}://$HostName/$appName/" } else { "${protocol}://$HostName`:$Port/$appName/" }
+    Write-OwuiOk "Bindungen und Zertifikat der Site bleiben unverändert ($protocol, Port $Port)."
+    if ($protocol -ne 'https') {
+        Write-Warning "Die Site '$SiteName' hat keine HTTPS-Bindung. Im Betrieb HTTPS verwenden."
+    }
+}
+else {
+    $site = $defaults.PortalSiteName
+    $location = $site
+    Write-OwuiStep "Website '$site'"
+    $protocol = if ($CertificateThumbprint) { 'https' } else { 'http' }
+    if (-not (Test-Path "IIS:\Sites\$site")) {
+        New-Website -Name $site -PhysicalPath $portalDir -ApplicationPool $pool -HostHeader $HostName -Port $Port `
+            -Ssl:($protocol -eq 'https') | Out-Null
+        # New-Website legt bei -Ssl die Bindung mit SNI-Flag 0 an; SNI (1) erlaubt mehrere Zertifikate je IP.
+    }
+    else {
+        Set-ItemProperty "IIS:\Sites\$site" -Name physicalPath -Value $portalDir
+        Set-ItemProperty "IIS:\Sites\$site" -Name applicationPool -Value $pool
+    }
+    $binding = Get-WebBinding -Name $site -Protocol $protocol -HostHeader $HostName -Port $Port
+    if (-not $binding) {
+        New-WebBinding -Name $site -Protocol $protocol -HostHeader $HostName -Port $Port -SslFlags ([int]($protocol -eq 'https')) | Out-Null
+        $binding = Get-WebBinding -Name $site -Protocol $protocol -HostHeader $HostName -Port $Port
+    }
+    if ($protocol -eq 'https') {
+        $cert = Get-Item -LiteralPath "Cert:\LocalMachine\My\$CertificateThumbprint" -ErrorAction SilentlyContinue
+        if (-not $cert) { throw "Zertifikat $CertificateThumbprint nicht in Cert:\LocalMachine\My gefunden." }
+        $binding.AddSslCertificate($CertificateThumbprint, 'My')
+        Write-OwuiOk "https://$HostName`:$Port mit Zertifikat $($cert.Subject)"
+    }
+    else {
+        Write-Warning "Nur HTTP (http://$HostName`:$Port). Im Betrieb HTTPS mit -CertificateThumbprint verwenden."
+    }
+    # Anwendung beim Start des App-Pools laden (Anwendungsinitialisierung), nicht erst beim ersten Aufruf.
+    Set-ItemProperty "IIS:\Sites\$site" -Name applicationDefaults.preloadEnabled -Value $true
+    # Kerberos-Tickets mit dem Schlüssel des Dienstkontos entschlüsseln (SPN liegt auf dem Konto).
+    Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/windowsAuthentication" -Name useAppPoolCredentials -Value $true
+    Set-WebConfigurationProperty -PSPath $psPath -Location $site -Filter "$auth/windowsAuthentication" -Name useKernelMode -Value $true
+    $baseUrl = "${protocol}://$HostName`:$Port/"
+}
+
+Set-WebConfigurationProperty -PSPath $psPath -Location $location -Filter "$auth/anonymousAuthentication" -Name enabled -Value $false
+Set-WebConfigurationProperty -PSPath $psPath -Location $location -Filter "$auth/windowsAuthentication" -Name enabled -Value $true
 Write-OwuiOk 'Nur Windows-Authentifizierung (Kerberos/NTLM), anonym aus.'
 
 Start-WebAppPool -Name $pool -ErrorAction SilentlyContinue
-if ((Get-Website -Name $site).State -ne 'Started') { Start-Website -Name $site }
+if ($SiteName) {
+    if ((Get-Website -Name $SiteName).State -ne 'Started') {
+        Write-Warning "Die Website '$SiteName' läuft nicht. Das Portal und seine Zeitsteuerung starten erst mit ihr."
+    }
+}
+elseif ((Get-Website -Name $site).State -ne 'Started') { Start-Website -Name $site }
 
 # 7. Zeitsteuerung ------------------------------------------------------------
 Write-OwuiStep 'Zeitsteuerung im Portal'
@@ -356,23 +448,40 @@ Write-OwuiOk "$($defaults.TaskPath)$($defaults.WatchTaskName): stündlich"
 
 # 8. SPN ----------------------------------------------------------------------
 Write-OwuiStep 'Kerberos (SPN)'
-$spn = "HTTP/$HostName"
-# über cmd.exe: stderr von setspn soll unter ErrorActionPreference=Stop nicht abbrechen
-$query = & cmd.exe /c "setspn.exe -Q $spn 2>&1" | Out-String
-$sam = $svc.Account.Split('\')[-1]
-if ($query -match 'Existing SPN found' -and $query -match [regex]::Escape("CN=$($sam.TrimEnd('$'))")) {
-    Write-OwuiOk "$spn ist registriert."
+if ($SiteName) {
+    # Die Anwendung erbt die Kerberos-Einstellungen der Site. Mit useAppPoolCredentials=false
+    # entschlüsselt der Kernel die Tickets mit dem Computerkonto, unabhängig vom App-Pool.
+    $useApc = (Get-WebConfigurationProperty -PSPath $psPath -Location $location `
+            -Filter "$auth/windowsAuthentication" -Name useAppPoolCredentials).Value
+    if ($useApc) {
+        Write-Warning ("Die Site '$SiteName' entschlüsselt Kerberos mit dem Konto ihres App-Pools " +
+            "(useAppPoolCredentials). Das Portal läuft unter $($svc.Account); Kerberos klappt dann nur, wenn der " +
+            "SPN HTTP/$HostName auf diesem Konto liegt. Sonst fällt die Anmeldung am Portal auf NTLM zurück " +
+            "oder scheitert.")
+    }
+    else {
+        Write-OwuiOk "Kerberos wie bei der Site (Computerkonto, HTTP/$HostName). Auf dem Dienstkonto ist kein SPN nötig."
+    }
 }
 else {
-    Write-Warning ("Für Kerberos muss ein Domänen-Admin den SPN auf das Dienstkonto setzen (sonst fällt die " +
-        "Anmeldung auf NTLM zurück):`n    setspn -S $spn $($svc.Account)`n" +
-        "Liegt $spn schon auf einem anderen Konto (z. B. dem Computerkonto), dort zuerst mit 'setspn -D' entfernen.")
+    $spn = "HTTP/$HostName"
+    # über cmd.exe: stderr von setspn soll unter ErrorActionPreference=Stop nicht abbrechen
+    $query = & cmd.exe /c "setspn.exe -Q $spn 2>&1" | Out-String
+    $sam = $svc.Account.Split('\')[-1]
+    if ($query -match 'Existing SPN found' -and $query -match [regex]::Escape("CN=$($sam.TrimEnd('$'))")) {
+        Write-OwuiOk "$spn ist registriert."
+    }
+    else {
+        Write-Warning ("Für Kerberos muss ein Domänen-Admin den SPN auf das Dienstkonto setzen (sonst fällt die " +
+            "Anmeldung auf NTLM zurück):`n    setspn -S $spn $($svc.Account)`n" +
+            "Liegt $spn schon auf einem anderen Konto (z. B. dem Computerkonto), dort zuerst mit 'setspn -D' entfernen.")
+    }
 }
 
 # 9. Test ---------------------------------------------------------------------
 if (-not $SkipTest) {
     Write-OwuiStep 'Aufruf prüfen'
-    $url = "${protocol}://$HostName`:$Port/"
+    $url = $baseUrl
     try {
         $res = Invoke-WebRequest -Uri $url -UseDefaultCredentials -UseBasicParsing -TimeoutSec 60
         Write-OwuiOk "$url antwortet mit $($res.StatusCode)."
@@ -383,11 +492,11 @@ if (-not $SkipTest) {
 }
 
 Write-OwuiStep 'Portal installiert'
-Write-OwuiInfo "Adresse:       ${protocol}://$HostName`:$Port/"
+Write-OwuiInfo "Adresse:       $baseUrl"
 Write-OwuiInfo "Programm:      $portalDir"
 Write-OwuiInfo "Einstellungen: $settingsFile"
 Write-OwuiInfo "Datenbank:     $database"
-Write-OwuiInfo "Zeitpläne:     ${protocol}://$HostName`:$Port/admin/zeitplaene"
+Write-OwuiInfo "Zeitpläne:     ${baseUrl}admin/zeitplaene"
 
 # Exit-Code von robocopy/setspn nicht an den Aufrufer durchreichen
 exit 0

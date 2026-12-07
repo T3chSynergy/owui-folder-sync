@@ -147,6 +147,11 @@ public sealed class FakeLauncher : ISyncLauncher
 
     public bool IsAlive(int pid) => Alive.Contains(pid);
 
+    /// <summary>Was der zuletzt gestartete Prozess ausgegeben hat.</summary>
+    public string? Output { get; set; }
+
+    public string? LastOutput() => Output;
+
     public bool Kill(int pid)
     {
         if (!KillWorks || !Alive.Remove(pid))

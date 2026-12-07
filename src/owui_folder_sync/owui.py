@@ -130,11 +130,17 @@ class OpenWebUI:
         try:
             response = self._http.get("/api/v1/users/default/permissions")
         except httpx.HTTPError as exc:
-            raise OpenWebUIError(f"Open WebUI nicht erreichbar ({self.base_url}): {exc}") from exc
+            raise OpenWebUIError(
+                f"Open WebUI nicht erreichbar ({self.base_url}): {exc}. Abhilfe: openwebui.url in "
+                "config.yaml prüfen und ob der Server Open WebUI erreicht (Firewall, Proxy, "
+                "Zertifikat)."
+            ) from exc
         if response.status_code in {401, 403}:
             raise OpenWebUIError(
                 f"API-Key ungültig oder Dienstkonto ohne Admin-Rolle (HTTP "
-                f"{response.status_code} – {_detail(response)})"
+                f"{response.status_code} – {_detail(response)}). Abhilfe: in Open WebUI mit "
+                "einem Admin-Konto einen API-Key erzeugen und mit Set-OwuiApiKey.ps1 speichern; "
+                "API-Keys müssen in Open WebUI eingeschaltet sein."
             )
         if response.is_error:
             raise OpenWebUIError(

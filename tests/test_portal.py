@@ -323,6 +323,18 @@ def test_queue_runs_only_requested_area(env: Env, mock_url: str) -> None:
     assert run["selection"] == "A"
 
 
+def test_claim_clears_note_of_a_failed_start(env: Env) -> None:
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.queue(a)
+    with env.conn() as conn:
+        conn.execute("UPDATE jobs SET message = 'beim letzten Start nicht übernommen'")
+    with portal.connect(env.db) as conn:
+        assert portal.claim_next_job(conn) is not None
+    with env.conn() as conn:
+        row = conn.execute("SELECT status, message FROM jobs").fetchone()
+    assert (row["status"], row["message"]) == ("running", None)
+
+
 def test_queue_waits_for_lock_and_resets_stale_jobs(env: Env) -> None:
     env.write("A/x.md")
     a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")

@@ -86,6 +86,7 @@ public sealed class Scheduler(
             var busy = SuperviseRunning(active);
             if (!busy && active.Any(j => j.Status == JobStatuses.Queued))
             {
+                NoteUnclaimed();
                 Launch();
             }
         }
@@ -142,7 +143,8 @@ public sealed class Scheduler(
             }
             if (!launcher.IsAlive(pid))
             {
-                if (store.EndJob(job.Id, JobStatuses.Aborted, "Der Sync-Prozess wurde ohne Rückmeldung beendet."))
+                if (store.EndJob(job.Id, JobStatuses.Aborted,
+                        WithOutput("Der Sync-Prozess wurde ohne Rückmeldung beendet.")))
                 {
                     log.LogWarning("Auftrag {Id}: Prozess {Pid} läuft nicht mehr, als abgebrochen markiert", job.Id, pid);
                 }
@@ -162,6 +164,28 @@ public sealed class Scheduler(
             busy = true;
         }
         return busy;
+    }
+
+    private string WithOutput(string message) =>
+        launcher.LastOutput() is { } tail ? $"{message} Letzte Ausgabe ({ProcessLauncher.OutputFile}): {tail}" : message;
+
+    /// <summary>
+    /// Der zuletzt gestartete Sync ist beendet, hat aber Aufträge, die schon vor seinem Start
+    /// warteten, nicht übernommen (z. B. config.yaml fehlerhaft, Sperre nicht frei). Die Ursache
+    /// steht dann nur in seiner Ausgabe; sie kommt an die Aufträge, damit das Portal sie zeigt.
+    /// Die Aufträge bleiben in der Warteschlange und werden erneut versucht.
+    /// </summary>
+    private void NoteUnclaimed()
+    {
+        if (PortalStore.ParseLaunch(store.GetMeta(PortalStore.LaunchKey)) is not { Pid: > 0 } last || launcher.IsAlive(last.Pid))
+        {
+            return;
+        }
+        var message = WithOutput("Der Sync hat den Auftrag beim letzten Start nicht übernommen; neuer Versuch.");
+        if (store.NoteQueuedBefore(last.At, message) > 0)
+        {
+            log.LogWarning("Sync-Prozess {Pid} hat wartende Aufträge nicht übernommen", last.Pid);
+        }
     }
 
     private void Launch()

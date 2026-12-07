@@ -127,7 +127,13 @@ Der arbeitet alle wartenden Aufträge nacheinander ab.
   Minuten (Vorgabe 10) noch nicht, beendet das Portal den Prozess hart. Ein
   abgebrochener Lauf markiert nichts als verwaist.
 - **Abgestürzter Sync**: Ist der Prozess eines laufenden Auftrags verschwunden,
-  markiert die Zeitsteuerung den Auftrag als „abgebrochen“.
+  markiert die Zeitsteuerung den Auftrag als „abgebrochen“ und hängt die
+  letzten Zeilen seiner Ausgabe an die Meldung.
+- **Sync startet, nimmt aber nichts an**: Endet der Prozess, ohne die Aufträge
+  zu übernehmen, die schon vor seinem Start warteten (z. B. `config.yaml`
+  fehlerhaft, Sperre nicht frei), bleiben sie in der Warteschlange und werden
+  erneut versucht. Am Auftrag steht dann „beim letzten Start nicht übernommen“
+  mit den letzten Zeilen der Ausgabe.
 
 Die Ausgabe des zuletzt gestarteten Syncs steht in
 `C:\ProgramData\owui-folder-sync\logs\letzter-queued.txt`, die ausführliche
@@ -236,6 +242,19 @@ Windows-Authentifizierung) ein, übernimmt die tägliche Aufgabe als Zeitplan un
 legt die Aufgabe „Ueberwachung“ an. Erneut ausgeführt aktualisiert es die
 Programmdateien und lässt die Einstellungen stehen.
 
+**In einer vorhandenen Website** (statt eigener Website mit eigenem Namen und
+Zertifikat): `-SiteName` und `-AppPath` angeben, z. B.
+`-SiteName 'Default Web Site' -AppPath /owui-sync` statt `-HostName` und
+`-CertificateThumbprint`. Das Portal wird dann eine Anwendung der Site mit
+eigenem App-Pool (`https://<server>/owui-sync/`). Bindungen, Zertifikat und die
+übrigen Anwendungen der Site bleiben unverändert; nur für die Anwendung wird
+anonyme Anmeldung aus- und Windows-Authentifizierung eingeschaltet. Kerberos
+läuft wie bei der Site über das Computerkonto, ein SPN auf dem Dienstkonto
+entfällt (der folgende Abschnitt gilt dann nicht). Nutzt die Site
+`useAppPoolCredentials`, warnt das Skript. Stören Einstellungen, die die
+Anwendung aus der `web.config` der Site erbt, diese dort mit
+`<location path="." inheritInChildApplications="false">` einschließen.
+
 Das Portal läuft unter **demselben Dienstkonto** wie der Sync, denn es startet
 ihn: Der Sync läuft unter dem Konto des App-Pools und liest den API-Key per DPAPI
 aus dessen Benutzerprofil. Das Konto braucht Leserechte auf den Ordnern und
@@ -243,7 +262,7 @@ Schreibrechte im Datenordner (Lesegruppe bzw. `Initialize-OwuiDataDir.ps1`).
 
 ### Kerberos (SPN)
 
-Damit die Anmeldung per Kerberos statt NTLM läuft, muss ein Domänen-Admin den
+Gilt für die eigene Website (`-HostName`). Damit die Anmeldung per Kerberos statt NTLM läuft, muss ein Domänen-Admin den
 SPN für den Portal-Namen auf das Dienstkonto setzen:
 
 ```powershell

@@ -518,7 +518,7 @@ jobs:
           & net.exe start w3svc | Out-Null
           Write-Host "Hosting Bundle $($meta.releases[0].'aspnetcore-runtime'.version) installiert."
 
-      - name: Install-OwuiPortal.ps1 (IIS, HTTP, lokales Dienstkonto)
+      - name: Install-OwuiPortal.ps1 (Anwendung in vorhandener Website, lokales Dienstkonto)
         run: |
           $ErrorActionPreference = 'Stop'
           $publish = Join-Path $env:RUNNER_TEMP 'owui-portal'
@@ -528,13 +528,27 @@ jobs:
           # Admin-Gruppe des Portals: Administratoren. Eine neue lokale Gruppe taugt hier nicht:
           # NTLM-Anmeldungen am eigenen Rechner verwenden das vorhandene Token des Runners,
           # in dem eine erst jetzt vergebene Mitgliedschaft fehlt.
-          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'PORTAL_URL=http://localhost:8099'
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'PORTAL_URL=http://localhost:8099/owui-sync'
+
+          # Vorhandene Website (wie auf dem Test-Server): eigener App-Pool, anonyme Startseite
+          Import-Module WebAdministration
+          $bestand = Join-Path $env:RUNNER_TEMP 'bestand'
+          New-Item -ItemType Directory -Path $bestand -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $bestand 'index.html') -Value 'Bestand'
+          New-Website -Name 'Bestand' -PhysicalPath $bestand -ApplicationPool 'DefaultAppPool' -Port 8099 | Out-Null
 
           $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
           $cred = New-Object Management.Automation.PSCredential ".\$env:SVC_USER", $pw
           & ./deploy/windows/Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath $publish `
-            -HostName localhost -Port 8099 -AllowHttp -AdminGroups 'BUILTIN\Administrators' `
+            -SiteName 'Bestand' -AppPath '/owui-sync' -HostName localhost -AdminGroups 'BUILTIN\Administrators' `
             -DefaultDomain $env:COMPUTERNAME -AllowedFileTypes '*.md', '*.txt', '*.pdf'
+
+          # Die Website bleibt wie sie war: Bindung unveraendert, Startseite weiter anonym
+          $bindings = @(Get-WebBinding -Name 'Bestand' | ForEach-Object { $_.bindingInformation })
+          if ($bindings -join ',' -ne '*:8099:') { throw "Bindungen der Site geaendert: $($bindings -join ',')" }
+          $root = Invoke-WebRequest 'http://localhost:8099/' -UseBasicParsing
+          if ($root.Content.Trim() -ne 'Bestand') { throw 'Startseite der Site geaendert.' }
+          if (Test-Path 'IIS:\Sites\owui-folder-sync') { throw 'Es wurde eine eigene Website angelegt.' }
 
           # Aufgaben: "Sofort" gibt es nicht mehr, der Waechter laeuft stuendlich
           if (Get-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName 'Sofort' -ErrorAction SilentlyContinue) {
@@ -544,7 +558,6 @@ jobs:
           Write-Host "Ueberwachung: $($watch.State), alle $($watch.Triggers[0].Repetition.Interval)"
 
           # App-Pool: Dienstkonto und Dauerbetrieb
-          Import-Module WebAdministration
           $poolPath = 'IIS:\AppPools\owui-folder-sync-portal'
           $pool = Get-ItemProperty $poolPath -Name processModel
           if ($pool.userName -notmatch "$env:SVC_USER$") { throw "App-Pool laeuft als $($pool.userName)" }
@@ -552,7 +565,7 @@ jobs:
           $mode = $poolItem.startMode
           $idle = $poolItem.processModel.idleTimeout
           $recycle = $poolItem.recycling.periodicRestart.time
-          $preload = (Get-Item 'IIS:\Sites\owui-folder-sync').applicationDefaults.preloadEnabled
+          $preload = (Get-Item 'IIS:\Sites\Bestand\owui-sync').preloadEnabled
           Write-Host "startMode=$mode idleTimeout=$idle periodicRestart=$recycle preloadEnabled=$preload"
           $always = "$mode" -eq 'AlwaysRunning' -and "$preload" -eq 'True'
           if (-not $always -or $idle -ne [TimeSpan]::Zero -or $recycle -ne [TimeSpan]::Zero) {
@@ -599,7 +612,7 @@ jobs:
 
           # Anmeldung per Windows-Authentifizierung, Admin-Menue sichtbar
           $start = Get-Page '/'
-          if ($start.Content -notmatch 'href="/admin/verlauf"') {
+          if ($start.Content -notmatch 'href="/owui-sync/admin/verlauf"') {
             Write-Host $start.Content
             throw 'Admin-Menue fehlt (Gruppe nicht erkannt?)'
           }

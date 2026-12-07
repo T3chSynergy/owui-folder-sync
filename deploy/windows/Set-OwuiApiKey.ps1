@@ -36,8 +36,8 @@
     Das gMSA, z. B. "FIRMA\gmsa-owuisync$".
 
 .PARAMETER ServiceAccountCredential
-    Normales Konto mit Kennwort statt des gMSA (siehe
-    Register-OwuiSyncTasks.ps1). Die einmalige Aufgabe läuft dann unter diesem
+    Normales Konto mit Kennwort statt des gMSA (Test-Server, siehe
+    docs/test-ohne-gmsa.md). Die einmalige Aufgabe läuft dann unter diesem
     Konto, der Key ist mit dessen DPAPI-Schlüssel verschlüsselt.
 
 .PARAMETER ApiKey
@@ -252,4 +252,5 @@ finally {
     Clear-ByteArray $plain
 }
 
-Write-OwuiInfo 'Prüfen, ob Open WebUI den Key annimmt: .\Test-OwuiFolderSync.ps1 -RunPlan'
+Write-OwuiInfo 'Prüfen, ob Open WebUI den Key annimmt: mit Portal über "Vorschau" eines Bereichs,'
+Write-OwuiInfo 'ohne Portal mit .\Test-OwuiFolderSync.ps1 -RunPlan.'
