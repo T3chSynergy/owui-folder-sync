@@ -216,8 +216,15 @@ if (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue) {
     $features = 'Web-Server', 'Web-Windows-Auth', 'Web-AppInit', 'Web-Scripting-Tools', 'Web-Mgmt-Console'
     $missing = @($features | Where-Object { -not (Get-WindowsFeature -Name $_).Installed })
     if ($missing) {
-        Write-OwuiInfo "Installiere Windows-Features: $($missing -join ', ') ..."
-        Install-WindowsFeature -Name $missing | Out-Null
+        Write-OwuiInfo "Installiere Windows-Features: $($missing -join ', ') (dauert oft einige Minuten) ..."
+        # Fortschrittsbalken hier zeigen, sonst sieht die Installation wie ein Hänger aus.
+        $ProgressPreference = 'Continue'
+        $result = Install-WindowsFeature -Name $missing
+        $ProgressPreference = 'SilentlyContinue'
+        if (-not $result.Success) { throw "Install-WindowsFeature ist fehlgeschlagen ($($result.ExitCode))." }
+        if ($result.RestartNeeded -eq 'Yes') {
+            Write-Warning 'Windows meldet: Neustart nötig, damit die Features vollständig aktiv sind.'
+        }
     }
     Write-OwuiOk 'IIS mit Windows-Authentifizierung und Anwendungsinitialisierung ist installiert.'
 }
