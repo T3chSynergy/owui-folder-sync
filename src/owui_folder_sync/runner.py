@@ -73,6 +73,7 @@ class CollectionReport:
     skipped_ignored: int = 0
     skipped_type: int = 0
     skipped_size: list[str] = field(default_factory=list)
+    skipped_dirs: list[str] = field(default_factory=list)
 
     @property
     def has_warnings(self) -> bool:
@@ -602,6 +603,7 @@ class Runner:
             s.skipped_type,
             s.skipped_size,
         )
+        rep.skipped_dirs = s.skipped_dirs
         if s.skipped_size:
             self._alert(
                 Severity.WARNING,
@@ -880,6 +882,18 @@ def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:
         names = c.preview.removed_names
         more = f" … (+{len(names) - 10})" if len(names) > 10 else ""
         print(f"    Entfernt: {', '.join(names[:10])}{more}", file=out)
+    _print_skipped(c, out)
+
+
+def _print_skipped(c: CollectionReport, out: TextIO) -> None:
+    if c.skipped_dirs:
+        names = c.skipped_dirs
+        more = f" … (+{len(names) - 20})" if len(names) > 20 else ""
+        print(
+            f"    {len(names)} Ordner nicht eingelesen (Ausschlussliste oder ausgeschaltet): "
+            f"{', '.join(names[:20])}{more}",
+            file=out,
+        )
     if c.skipped_ignored:
         print(f"    {c.skipped_ignored} Datei(en) über die Ausschlussliste ausgelassen", file=out)
     if c.skipped_type:

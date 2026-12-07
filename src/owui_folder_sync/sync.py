@@ -35,9 +35,11 @@ class _FilteringConnector(FilesystemConnector):  # type: ignore[misc]
     def __init__(self, root: str, settings: SyncSettings) -> None:
         super().__init__(root)
         self._settings = settings
+        self.skipped_dirs: list[str] = []
 
     def _walk(self, directory: Path, relative_prefix: str, entries: list[ManifestEntry]) -> None:
         if relative_prefix and self._settings.is_dir_ignored(relative_prefix):
+            self.skipped_dirs.append(relative_prefix)
             return
         super()._walk(directory, relative_prefix, entries)
 
@@ -64,6 +66,8 @@ class Scan:
     skipped_ignored: int = 0
     skipped_type: int = 0
     skipped_size: list[str] = field(default_factory=list)
+    skipped_dirs: list[str] = field(default_factory=list)
+    """Ordner, die über Ausschlussliste oder ausgeschaltete Unterordner wegfallen."""
 
 
 def scan(path: str, settings: SyncSettings) -> Scan:
@@ -81,7 +85,12 @@ def scan(path: str, settings: SyncSettings) -> Scan:
         raise ScanError(
             f"Einlesen abgebrochen, Datei/Ordner nicht lesbar: {where}: {exc.strerror or exc}"
         ) from exc
-    result = Scan(manifest=[], connector=connector, found=len(entries))
+    result = Scan(
+        manifest=[],
+        connector=connector,
+        found=len(entries),
+        skipped_dirs=sorted(connector.skipped_dirs, key=str.lower),
+    )
     for entry in entries:
         if settings.is_ignored(entry.display_path):
             result.skipped_ignored += 1

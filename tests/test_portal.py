@@ -186,6 +186,7 @@ def test_areas_sync_history_and_collection_mapping(env: Env, mock_url: str) -> N
     }
     assert "2 Datei(en) über die Ausschlussliste ausgelassen" not in out  # _Archiv nie eingelesen
     assert "1 Datei(en) über die Ausschlussliste ausgelassen" in out
+    assert "1 Ordner nicht eingelesen (Ausschlussliste oder ausgeschaltet): Intern" in out
 
     with env.conn() as conn:
         run = conn.execute("SELECT * FROM runs").fetchone()
