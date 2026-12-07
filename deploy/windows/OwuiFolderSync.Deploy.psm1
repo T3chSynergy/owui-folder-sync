@@ -428,12 +428,17 @@ function Invoke-OwuiNative {
     )
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    # uv und owui-folder-sync (PYTHONUTF8=1) schreiben UTF-8; ohne das liest PowerShell
+    # die Ausgabe in der OEM-Codepage und macht aus "ü" ein "Ã¼".
+    $savedEncoding = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { $savedEncoding = $null }
     try {
         & $FilePath @ArgumentList 2>&1 | ForEach-Object { Write-Host "    $_" }
         $code = $LASTEXITCODE
     }
     finally {
         $ErrorActionPreference = $saved
+        if ($savedEncoding) { [Console]::OutputEncoding = $savedEncoding }
     }
     if ($code -ne 0) { throw "$Description ist fehlgeschlagen (Exit-Code $code)." }
 }
