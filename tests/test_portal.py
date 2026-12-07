@@ -841,6 +841,17 @@ def test_is_dir_ignored() -> None:
     assert not s.is_dir_ignored("x/y")
 
 
+def test_ignore_trailing_slash_only_folders() -> None:
+    s = _settings(ignore=["*_flat/", "Handbuch/alt/"])
+    assert s.is_dir_ignored("Vertrieb_flat")
+    assert s.is_ignored("Vertrieb_flat/a.md")
+    assert s.is_ignored("x/Vertrieb_flat/a.md")
+    assert not s.is_ignored("datei_flat")  # Datei, kein Ordner
+    assert not s.is_ignored("x/datei_flat")
+    assert s.is_ignored("handbuch/alt/x.md")
+    assert s.is_dir_ignored("Handbuch/Alt")
+
+
 def test_config_ignore_and_hooks(valid_data: dict[str, Any]) -> None:
     valid_data["defaults"]["ignore"] = ["_Archiv"]
     valid_data["sources"][0]["hooks"] = {"before": "echo x", "timeout": 30}

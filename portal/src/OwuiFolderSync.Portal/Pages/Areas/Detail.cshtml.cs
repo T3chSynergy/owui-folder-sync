@@ -99,7 +99,7 @@ public sealed class DetailModel(
             .ToList();
         foreach (var name in Shown)
         {
-            if (SubfolderScanner.StateOf(Area, name) == SubfolderState.Excluded)
+            if (SubfolderScanner.StateOf(Area, name) is SubfolderState.Excluded or SubfolderState.Ignored)
             {
                 continue;
             }

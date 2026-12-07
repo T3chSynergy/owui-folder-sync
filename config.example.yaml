@@ -21,8 +21,9 @@ defaults:
   include: ["*.pdf", "*.docx", "*.xlsx", "*.pptx", "*.txt", "*.md"]
   # Ausschlussliste für Ordner- und Dateinamen (ohne Groß-/Kleinschreibung, * und ?
   # erlaubt). Ohne "/" gilt ein Muster für jeden Ordner- und Dateinamen, mit "/" für
-  # den Pfad im Quellordner. Ausgeschlossene Ordner werden gar nicht erst eingelesen.
-  # ignore: ["_Archiv", "Entwurf*", "*.tmp"]
+  # den Pfad im Quellordner. "/" am Ende: nur Ordner ("*_flat/"). Ausgeschlossene
+  # Ordner werden gar nicht erst eingelesen, im Modus "subfolders" auch keine Sammlung.
+  # ignore: ["_Archiv", "Entwurf*", "*.tmp", "*_flat/"]
   # Größenlimit je Datei; Vorgabe ohne Angabe ist 1gb (praktisch keine Grenze).
   max_file_size: 1gb
   max_delete_ratio: 0.3       # mehr als 30 % Löschungen → Sammlung nicht anfassen

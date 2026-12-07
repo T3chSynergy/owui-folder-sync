@@ -91,6 +91,24 @@ def test_discover_folder_and_subfolders(tmp_path: Path) -> None:
     assert result.unreachable == []
 
 
+def test_discover_subfolders_honours_ignore(tmp_path: Path) -> None:
+    for name in ("Vertrieb", "Vertrieb_flat", "Technik_flat", "Alt"):
+        (tmp_path / "Doku" / name).mkdir(parents=True)
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "T – {subfolder}",
+                "path": str(tmp_path / "Doku"),
+                "mode": "subfolders",
+                "ignore": ["*_flat/", "alt"],
+                "read_groups": ["G"],
+            },
+        ],
+    )
+    assert [t.name for t in discover(config).targets] == ["T – Vertrieb"]
+
+
 def test_discover_unreachable_root(tmp_path: Path) -> None:
     config = make_config(
         tmp_path,

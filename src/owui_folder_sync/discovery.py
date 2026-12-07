@@ -2,7 +2,7 @@ r"""Aus den Einträgen der Konfiguration die konkreten Quellordner bilden.
 
 Modus ``folder``: der Ordner selbst. Modus ``subfolders``: jeder Unterordner der
 ersten Ebene, außer versteckten Ordnern (``.``), Office-Sperrordnern (``~$``)
-und den in ``exclude`` genannten.
+und den in ``exclude`` oder in der Ausschlussliste (``ignore``) genannten.
 
 Ist der konfigurierte Ordner (bzw. der Share dahinter) nicht erreichbar, wird der
 ganze Eintrag übersprungen. Das ist bewusst vorsichtig: Ein fehlender Ordner kann
@@ -103,7 +103,11 @@ def discover(config: Config, skip: dict[str, str] | None = None) -> Discovery:
             )
             continue
         for child in children:
-            if child.name.startswith((".", "~$")) or src.is_excluded(child.name):
+            if (
+                child.name.startswith((".", "~$"))
+                or src.is_excluded(child.name)
+                or settings.is_dir_ignored(child.name)  # Ausschlussliste gilt auch hier
+            ):
                 continue
             result.targets.append(
                 Target(

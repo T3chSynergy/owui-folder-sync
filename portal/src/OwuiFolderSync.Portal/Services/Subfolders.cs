@@ -10,6 +10,8 @@ public enum SubfolderState
     Off,
     /// <summary>Vom Admin ausgenommen (exclude), nicht umschaltbar.</summary>
     Excluded,
+    /// <summary>Steht auf der Ausschlussliste des Bereichs, nicht umschaltbar.</summary>
+    Ignored,
 }
 
 public sealed record Subfolder(string Name, SubfolderState State, bool Exists);
@@ -66,6 +68,10 @@ public sealed class SubfolderScanner : ISubfolderScanner
         if (area.IsSubfolders && area.Exclude.Any(p => Patterns.Matches(name, p)))
         {
             return SubfolderState.Excluded;
+        }
+        if (Patterns.IsTopFolderIgnored(name, area.Ignore))
+        {
+            return SubfolderState.Ignored;
         }
         return area.DisabledSubfolders.Contains(name, StringComparer.OrdinalIgnoreCase)
             ? SubfolderState.Off

@@ -63,8 +63,14 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
   dieser Liste.
 - **Ausschlussliste**: Ordner- und Dateinamen mit Platzhaltern (`~$*`,
   `_Archiv`, `*.tmp`); Muster mit `/` gelten als Pfad (`Projekte/alt`).
-  Ausgeschlossene Ordner werden beim Einlesen gar nicht erst betreten. Ohne
-  eigene Liste gilt `defaults.ignore`.
+  Ein `/` am Ende beschränkt ein Muster auf Ordner (`*_flat/` schließt Ordner
+  wie `Vertrieb_flat` aus, aber keine Datei `notiz_flat`). Ausgeschlossene
+  Ordner werden beim Einlesen gar nicht erst betreten. Im Modus „Unterordner“
+  wird ein ausgeschlossener Unterordner der 1. Ebene keine Sammlung; eine schon
+  vorhandene gilt danach als „verwaist“. In der Liste der Unterordner steht so
+  ein Ordner mit „Ausschlussliste“ und lässt sich nicht einschalten. Ohne eigene
+  Liste gilt `defaults.ignore` (die Liste der Unterordner kennt diese Vorgabe
+  nicht und zeigt den Ordner dann als eingeschaltet).
 - **Prüfungen**: Beim Speichern prüft das Portal Name, Pfad, Muster und
   Bearbeiter-Gruppen (gibt es sie in Windows?) und dass sich der Ordner nicht mit
   einem anderen Bereich überschneidet. „Prüfen“ ruft zusätzlich
