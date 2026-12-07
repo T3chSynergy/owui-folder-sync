@@ -150,7 +150,7 @@ $konto   = 'FIRMA\gmsa-owuisync$'
 
 .\Install-OwuiUv.ps1          -InstallDir $install
 .\Install-OwuiProgram.ps1     -InstallDir $install
-.\Initialize-OwuiDataDir.ps1  -InstallDir $install -DataDir $data -ServiceAccount $konto
+.\Initialize-OwuiDataDir.ps1  -InstallDir $install -DataDir $data -ServiceAccount $konto -WithoutPortal
 .\Register-OwuiSyncTasks.ps1  -InstallDir $install -DataDir $data -ServiceAccount $konto
 ```
 
@@ -158,11 +158,11 @@ $konto   = 'FIRMA\gmsa-owuisync$'
 | --- | --- |
 | `Install-OwuiUv.ps1` | lädt uv (Paketmanager für Python) in der gepinnten Version von GitHub, prüft die SHA-256-Prüfsumme, legt `uv.exe` nach `$install\bin`. Ohne GitHub: `-UvZip`. |
 | `Install-OwuiProgram.ps1` | kopiert den Quellstand nach `$install\app`, lässt uv Python 3.14 nach `$install\python` und die Abhängigkeiten **exakt laut `uv.lock`** nach `$install\venv` installieren (ohne Entwicklungswerkzeuge). |
-| `Initialize-OwuiDataDir.ps1` | legt den Datenordner an und setzt die Rechte (Tabelle oben), legt `config.yaml` aus `config.example.yaml` an (eine vorhandene bleibt unverändert), registriert die Ereignisquelle `owui-folder-sync`, gibt dem Konto lokal **„Anmelden als Batchauftrag“**. |
+| `Initialize-OwuiDataDir.ps1` | legt den Datenordner an und setzt die Rechte (Tabelle oben), legt `config.yaml` an (eine vorhandene bleibt unverändert): mit `-WithoutPortal` aus `config.example.yaml` mit Einträgen unter `sources`, sonst aus `config.portal.example.yaml` für den Betrieb mit Portal (ohne Einträge), registriert die Ereignisquelle `owui-folder-sync`, gibt dem Konto lokal **„Anmelden als Batchauftrag“**. |
 | `Register-OwuiSyncTasks.ps1` | legt die beiden geplanten Aufgaben unter dem Konto an. Die tägliche bleibt zunächst **deaktiviert**. `-DailyAt '03:30'` ändert die Uhrzeit. Ein normales Konto (ohne `$`) fragt nach dem Kennwort. |
 
-Andere Ordner als die Vorgabe sind möglich; dann `api_key_file` in
-`config.yaml` anpassen.
+Andere Ordner als die Vorgabe sind möglich; die Pfade in der neu angelegten
+`config.yaml` zeigen dann schon auf den gewählten Datenordner.
 
 > **Recht „Anmelden als Batchauftrag“ per GPO:** Wird dieses Recht in der Domäne
 > per Gruppenrichtlinie vergeben, überschreibt die GPO die lokale Einstellung

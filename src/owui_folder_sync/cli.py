@@ -206,6 +206,15 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
 def _validate(config: Config) -> int:
     areas = 0
     errors: list[str] = []
+    if config.portal is not None and not Path(config.portal.database).is_file():
+        # Vor der Installation des Portals: Grundkonfiguration prüfen, Bereiche noch nicht.
+        _print_summary(config, sys.stdout, 0)
+        print(
+            f"Hinweis: Die Portal-Datenbank {config.portal.database} gibt es noch nicht; "
+            "Install-OwuiPortal.ps1 bzw. 'portal init-db' legt sie an. Bereiche wurden nicht geprüft.",
+            file=sys.stderr,
+        )
+        return ExitCode.WARNINGS
     if config.portal is not None:
         try:
             with portal.connect(config.portal.database) as conn:

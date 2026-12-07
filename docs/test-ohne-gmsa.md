@@ -29,7 +29,7 @@ Im Beispiel heißen die Dinge so (bitte durch eure Namen ersetzen):
 | Gruppe der Portal-Admins | `FIRMA\OWUI-Sync-Admins` |
 | Test-Server (IIS mit HTTPS-Site und Zertifikat) | `owui-test.firma.local`, Site `Default Web Site` |
 | Adresse des Portals | `https://owui-test.firma.local/owui-sync/` |
-| Test-Ordner | `\\fs01\Test\Handbuch`, `\\fs01\Test\Technik` |
+| Test-Ordner | `\\fs01\Test\Technik` |
 
 ## Voraussetzungen auf dem Test-Server
 
@@ -134,25 +134,27 @@ dauert beim ersten Mal ein paar Minuten.
 ```
 
 Legt `$data` und `$data\logs` an. Zugriff haben nur SYSTEM, Administratoren und
-das Dienstkonto (Ändern). Legt `config.yaml` aus der Vorlage an (das Konto darf
-sie nur lesen), registriert die Ereignisquelle „owui-folder-sync“ und gibt dem
+das Dienstkonto (Ändern). Legt `config.yaml` aus der Vorlage für den Betrieb
+mit Portal an (`config.portal.example.yaml`: ohne Einträge unter `sources`, das
+Konto darf sie nur lesen), registriert die Ereignisquelle „owui-folder-sync“ und gibt dem
 Konto lokal „Anmelden als Batchauftrag“ (für das Speichern des API-Keys und
 die Aufgabe „Ueberwachung“). Wird
 dieses Recht per GPO verwaltet, das Konto bzw. die Lesegruppe dort eintragen.
 
 ## 4. Konfiguration
 
-`C:\ProgramData\owui-folder-sync\config.yaml` anpassen: URL der
-**Test-Instanz** von Open WebUI und einen kleinen Test-Ordner unter `sources`
-(im Beispiel `\\fs01\Test\Handbuch`). Solange das Portal noch nicht installiert
-ist, braucht `config.yaml` mindestens einen Eintrag. `\\fs01\Test\Technik` kommt
-in Schritt 7 als Bereich über das Portal dazu und darf deshalb nicht auch in
-`config.yaml` stehen (Ordner dürfen sich nicht überschneiden). Prüfen:
+In `C:\ProgramData\owui-folder-sync\config.yaml` nur die Adresse der
+**Test-Instanz** von Open WebUI eintragen (`openwebui.url`). Ordner kommen
+hier nicht hinein: Welche Ordner in welche Sammlung gehen, legt ihr in
+Schritt 7 im Portal als Bereiche an. Prüfen:
 
 ```powershell
 & 'C:\Program Files\owui-folder-sync\venv\Scripts\owui-folder-sync.exe' `
     --config C:\ProgramData\owui-folder-sync\config.yaml validate
 ```
+
+Bis das Portal installiert ist, meldet `validate` den Hinweis, dass
+`portal.db` noch fehlt (Exit-Code 1). Das ist in Ordnung.
 
 ## 5. API-Key speichern
 
@@ -247,7 +249,7 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 7. **Zeitplan:** Als Admin einen Zeitplan für den Bereich anlegen, zwei Minuten
    in der Zukunft. Zum Termin erscheint ein Auftrag mit Auslöser „Zeitplan“ und
    wird abgearbeitet. Danach einen Zeitplan für den Gesamtlauf zur gewünschten
-   Uhrzeit anlegen; er erfasst auch den Eintrag aus `config.yaml`.
+   Uhrzeit anlegen.
 8. **Recycling:** Einen Gesamtlauf starten und, während er läuft, im
    IIS-Manager den App-Pool recyceln. Der Lauf läuft weiter und endet mit
    „fertig“; das Lebenszeichen unter „Zeitpläne“ ist danach wieder aktuell.

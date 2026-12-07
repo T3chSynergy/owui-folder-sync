@@ -11,8 +11,11 @@
     1. legt den Datenordner und darin "logs" an und setzt die Rechte:
        nur SYSTEM, Administratoren und das Dienstkonto (Ändern). Dort liegen
        Konfiguration, Zustand, Logs, Sperrdatei und der verschlüsselte API-Key.
-    2. legt config.yaml aus config.example.yaml an, falls es sie noch nicht gibt
-       (eine vorhandene bleibt unverändert). Das Dienstkonto darf sie nur lesen.
+    2. legt config.yaml an, falls es sie noch nicht gibt (eine vorhandene bleibt
+       unverändert): aus config.portal.example.yaml (Bereiche kommen aus dem
+       Portal, keine Einträge unter "sources"), mit -WithoutPortal aus
+       config.example.yaml (Einträge unter "sources"). Pfade zeigen auf DataDir.
+       Das Dienstkonto darf sie nur lesen.
     3. registriert die Ereignisquelle "owui-folder-sync" im Anwendungsprotokoll.
     4. gibt dem Dienstkonto lokal das Recht "Anmelden als Batchauftrag" (für die
        geplanten Aufgaben). Wird das Recht per GPO verwaltet, dort eintragen.
@@ -29,6 +32,10 @@
     Dienstkonto, unter dem der Sync läuft: "FIRMA\svc-owui-sync" (normales
     Konto) oder "FIRMA\gmsa-owuisync$" (gMSA, endet auf "$").
 
+.PARAMETER WithoutPortal
+    Betrieb ohne Self-Service-Portal: config.yaml mit Beispiel-Einträgen unter
+    "sources" anlegen; die Läufe startet dann Register-OwuiSyncTasks.ps1.
+
 .EXAMPLE
     .\Initialize-OwuiDataDir.ps1 -InstallDir 'C:\Program Files\owui-folder-sync' `
         -DataDir 'C:\ProgramData\owui-folder-sync' -ServiceAccount 'FIRMA\svc-owui-sync'
@@ -42,7 +49,9 @@ param(
     [string] $DataDir,
 
     [Parameter(Mandatory)]
-    [string] $ServiceAccount
+    [string] $ServiceAccount,
+
+    [switch] $WithoutPortal
 )
 
 Set-StrictMode -Version Latest
@@ -52,7 +61,8 @@ Import-Module (Join-Path $PSScriptRoot 'OwuiFolderSync.Deploy.psm1') -Force
 $defaults = Get-OwuiDefault
 
 $toolExe = Join-Path $InstallDir 'venv\Scripts\owui-folder-sync.exe'
-$example = Join-Path $InstallDir 'app\config.example.yaml'
+$templateName = if ($WithoutPortal) { 'config.example.yaml' } else { 'config.portal.example.yaml' }
+$example = Join-Path $InstallDir "app\$templateName"
 if (-not (Test-Path -LiteralPath $toolExe)) {
     throw "owui-folder-sync fehlt ($toolExe). Zuerst Schritt 2 ausführen: .\Install-OwuiProgram.ps1 -InstallDir '$InstallDir'"
 }
@@ -74,8 +84,16 @@ Write-OwuiOk "Rechte: SYSTEM und Administratoren Vollzugriff, $($svc.Account) Ä
 
 Write-OwuiStep "Konfiguration $configFile"
 if (-not (Test-Path -LiteralPath $configFile)) {
-    Copy-Item -LiteralPath $example -Destination $configFile
-    Write-Warning "$configFile wurde aus config.example.yaml angelegt und muss noch angepasst werden."
+    # Pfade der Vorlage (Standard-Datenordner) auf den gewählten Datenordner setzen
+    $text = [IO.File]::ReadAllText($example).Replace('C:\ProgramData\owui-folder-sync', $DataDir.TrimEnd('\'))
+    [IO.File]::WriteAllText($configFile, $text, (New-Object Text.UTF8Encoding $false))
+    Write-OwuiOk "aus $templateName angelegt."
+    if ($WithoutPortal) {
+        Write-Warning "$configFile anpassen: Adresse von Open WebUI und die Einträge unter 'sources'."
+    }
+    else {
+        Write-Warning "$configFile anpassen: Adresse von Open WebUI (openwebui.url). Die Bereiche kommen später aus dem Portal."
+    }
 }
 else {
     Write-OwuiOk 'vorhanden, bleibt unverändert.'
@@ -105,5 +123,9 @@ Write-Host ''
 Write-OwuiInfo "Jetzt $configFile anpassen und prüfen:"
 Write-OwuiInfo "  & '$toolExe' --config '$configFile' validate"
 Write-OwuiInfo 'Danach den API-Key speichern: .\Set-OwuiApiKey.ps1'
-Write-OwuiInfo 'Mit Portal: dann .\Install-OwuiPortal.ps1 (startet die Läufe selbst).'
-Write-OwuiInfo "Ohne Portal: dann .\Register-OwuiSyncTasks.ps1 -InstallDir '$InstallDir' -DataDir '$DataDir' -ServiceAccount '$($svc.Account)'"
+if ($WithoutPortal) {
+    Write-OwuiInfo "Dann: .\Register-OwuiSyncTasks.ps1 -InstallDir '$InstallDir' -DataDir '$DataDir' -ServiceAccount '$($svc.Account)'"
+}
+else {
+    Write-OwuiInfo 'Dann: .\Install-OwuiPortal.ps1 (das Portal startet die Läufe selbst).'
+}

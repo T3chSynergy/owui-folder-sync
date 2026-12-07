@@ -385,7 +385,7 @@ def test_run_entry_selects_all_collections_of_area(env: Env, mock_url: str) -> N
     assert sorted(_files(mock_url)) == ["T – Netz", "T – Server"]
 
 
-def test_missing_database(tmp_path: Path) -> None:
+def test_missing_database(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     config = tmp_path / "config.yaml"
     config.write_text(
         yaml.safe_dump(
@@ -397,7 +397,8 @@ def test_missing_database(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     code, _ = _run(config, "validate")
-    assert code == ExitCode.ABORTED
+    assert code == ExitCode.WARNINGS
+    assert "gibt es noch nicht" in capsys.readouterr().err
 
 
 def test_init_db_rejects_newer_schema(env: Env) -> None:

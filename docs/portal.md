@@ -48,6 +48,12 @@ Größenlimit, Löschschutz, `adopt`, Lesegruppen). Der Sync liest bei jedem Lau
 alle eingeschalteten Bereiche aus `portal.db` und hängt sie an die Einträge aus
 `config.yaml` an.
 
+Mit Portal gehören **keine Einträge** nach `config.yaml` (`sources: []`, so legt
+es `Initialize-OwuiDataDir.ps1` aus `config.portal.example.yaml` an). Einträge
+dort sieht das Portal nicht, man kann sie dort nicht ändern, und ihre Ordner
+kann niemand mehr als Bereich anlegen. Sinnvoll sind sie nur ohne Portal oder
+für wenige zentrale Einträge, die bewusst nur per Datei geändert werden sollen.
+
 - **Unterordner an/aus** (nur Modus „Unterordner“): ausgeschaltete Unterordner
   werden keine eigene Sammlung. Eine schon vorhandene Sammlung wird beim
   nächsten Lauf als „verwaist“ markiert, nicht gelöscht. Unterordner, die der
