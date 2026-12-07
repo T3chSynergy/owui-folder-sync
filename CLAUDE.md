@@ -15,8 +15,8 @@ Organisation dahinter etwas Internes verrät oder vertraulich ist:
 Das gilt für Code, Doku, Tests, Commit-Nachrichten, PR-Texte und Kommentare.
 Beispiele nutzen Platzhalter (`FIRMA`, `fs01`, `firma.local`,
 `svc-owui-sync`, `gmsa-owuisync`, `OWUI-KB-Vertrieb`). Erlaubt sind der
-Vorname des Maintainers und die GitHub-Konten der Mitwirkenden (z. B.
-`masa3418`). Im Zweifel nachfragen statt einchecken.
+Vorname des Maintainers und die GitHub-Konten der Mitwirkenden. Im
+Zweifel nachfragen statt einchecken.
 
 ## Projekt
 
