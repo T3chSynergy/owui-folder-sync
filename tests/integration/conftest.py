@@ -32,7 +32,6 @@ import pytest
 import yaml
 
 from owui_folder_sync import cli
-from owui_folder_sync.reconcile import marker_of
 from owui_folder_sync.runtime import API_KEY_ENV
 
 URL_ENV = "OWUI_TEST_URL"
@@ -43,6 +42,7 @@ ADMIN = {
 }
 GROUP_PREFIX = "IT-"
 HAND_PREFIX = "IT Hand"
+KB_PREFIX = "IT "
 
 pytestmark = pytest.mark.integration
 
@@ -113,8 +113,12 @@ class Api:
             page += 1
 
     def managed(self) -> dict[str, dict[str, Any]]:
-        """Sammlungen mit Markierung, nach Name."""
-        return {k["name"]: k for k in self.knowledge() if marker_of(k["description"] or "")}
+        """Sammlungen der Tests (Präfix "IT "), ohne die von Hand angelegten, nach Name."""
+        return {
+            k["name"]: k
+            for k in self.knowledge()
+            if k["name"].startswith(KB_PREFIX) and not k["name"].startswith(HAND_PREFIX)
+        }
 
     def groups(self) -> dict[str, dict[str, Any]]:
         return {g["name"]: g for g in self.get("/api/v1/groups/")}
@@ -165,7 +169,7 @@ class Api:
 
     def cleanup(self) -> None:
         for kb in self.knowledge():
-            if marker_of(kb["description"] or "") or kb["name"].startswith(HAND_PREFIX):
+            if kb["name"].startswith(KB_PREFIX):
                 self.http.delete(f"/api/v1/knowledge/{kb['id']}/delete").raise_for_status()
         for name, g in self.groups().items():
             if name.startswith(GROUP_PREFIX) or name.lower().startswith(GROUP_PREFIX.lower()):

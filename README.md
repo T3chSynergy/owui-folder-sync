@@ -76,8 +76,8 @@ Entscheidungen:
 - **Python**, oikb wird als gepinnte Bibliothek eingebunden.
 - **Löschungen werden gespiegelt.** Eine Sicherung verhindert Massenlöschungen,
   wenn ein Share nicht erreichbar oder plötzlich leer ist.
-- **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden nur markiert
-  und gemeldet, nicht gelöscht.
+- **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden nur gemeldet,
+  nicht gelöscht. In der Beschreibung der Sammlung steht nur Ihr eigener Text.
 - **Leserechte** je Bereich über eigene AD-Gruppen. Sie kommen per OIDC aus
   ADFS nach Open WebUI; fehlt eine Gruppe noch (niemand hat sich angemeldet),
   legt das Tool sie mit exakt diesem Namen an. Besitzer der Sammlungen ist ein

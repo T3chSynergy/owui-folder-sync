@@ -49,7 +49,7 @@ Open-WebUI-API:
 | Sammlungen auflisten (seitenweise) | `GET /api/v1/knowledge/?page=n` |
 | Sammlung anlegen | `POST /api/v1/knowledge/create` |
 | Leserechte setzen | `POST /api/v1/knowledge/{id}/access/update` |
-| Name/Beschreibung ändern (auch Markierung „verwaist“) | `POST /api/v1/knowledge/{id}/update` |
+| Name/Beschreibung ändern | `POST /api/v1/knowledge/{id}/update` |
 
 Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über oikb.
 Geprüft mit Open WebUI 0.13.5.
@@ -75,7 +75,7 @@ Geprüft mit Open WebUI 0.13.5.
                  │  3. Sammlungen anlegen, Leserechte setzen ───┼──► Open WebUI
                  │  4. je Sammlung: oikb Probelauf → Prüfung    │     (HTTPS,
                  │  5. je Sammlung: oikb Sync ──────────────────┼──►  API-Key)
-                 │  6. verwaiste Sammlungen markieren           │
+                 │  6. verwaiste Sammlungen melden              │
                  │  7. Zusammenfassung, Log, Exit-Code          │
                  └──────────────────────────────────────────────┘
 ```
@@ -87,7 +87,7 @@ Geprüft mit Open WebUI 0.13.5.
 | `config` | `config.yaml` laden und prüfen (Schema, Pflichtfelder, doppelte Namen) |
 | `discovery` | Aus den Einträgen die konkrete Liste der Quellordner bilden |
 | `owui` | Kleiner Client für die oben genannten Open-WebUI-Aufrufe |
-| `reconcile` | Gruppen auflösen/anlegen, Sammlungen anlegen, Rechte angleichen, verwaiste Sammlungen markieren |
+| `reconcile` | Gruppen auflösen/anlegen, Sammlungen anlegen, Rechte angleichen, verwaiste Sammlungen melden |
 | `sync` | Quellordner einlesen und filtern, oikb-Probelauf, Löschschutz, oikb-Sync |
 | `state` | Zuordnung Quellordner → Sammlungs-ID lokal speichern |
 | `alerts` | Alarme hinter einer kleinen Schnittstelle (heute Log und Windows-Ereignisprotokoll) |
@@ -164,9 +164,10 @@ Regeln:
   Gruppen-Claim liefert (Groß-/Kleinschreibung zählt). Das Tool löst sie in IDs
   auf und legt fehlende Gruppen an (siehe
   [Gruppen aus ADFS](#gruppen-aus-adfs-über-oidc)).
-- `description` (optional) ist die Beschreibung der Sammlung in Open WebUI. Sie
-  hilft der KI, die passende Sammlung zu finden. Ohne Angabe steht dort ein
-  Hinweis, dass die Inhalte vom Fileserver kommen.
+- `description` (optional) ist die Beschreibung der Sammlung in Open WebUI. Open
+  WebUI und die Sprachmodelle nutzen Name und Beschreibung, um die passende
+  Sammlung zu wählen. Deshalb steht dort **nur dieser Text** (ohne Angabe bleibt
+  sie leer), keine Kennung und kein Status des Tools.
 - Ein Ordner darf nur von einem Eintrag erfasst werden. Überschneidungen
   (z. B. ein Einzelordner innerhalb eines Unterordner-Eintrags) lehnt
   `validate` ab.
@@ -201,15 +202,23 @@ Regeln:
 Jeder Quellordner hat einen stabilen Schlüssel: den normalisierten UNC-Pfad
 (klein geschrieben, ohne abschließenden Backslash).
 
-- Die Zuordnung Schlüssel → Sammlungs-ID liegt lokal in
-  `C:\ProgramData\owui-folder-sync\state.json`.
-- Zusätzlich trägt die Beschreibung jeder Sammlung eine Markierung
-  `[owui-folder-sync:<kurzer Hash des Schlüssels>]`. Geht die lokale Datei
-  verloren, stellt der nächste Lauf die Zuordnung daraus wieder her. Sammlungen
-  ohne diese Markierung fasst das Tool nie an.
-- Entfernt jemand die Markierung von Hand, legt das Tool keine zweite Sammlung
-  an, sondern meldet einen Fehler. Abhilfe: Markierung wiederherstellen oder die
-  Sammlung löschen (sie wird dann neu angelegt).
+- Die Zuordnung Schlüssel → Sammlungs-ID liegt nur lokal in
+  `C:\ProgramData\owui-folder-sync\state.json` (bei Bereichen aus dem Portal
+  zusätzlich in `portal.db`). In Open WebUI wird nichts dafür gespeichert, weil
+  die Beschreibung den Sprachmodellen gehört.
+- Sammlungen, die nicht in `state.json` stehen, fasst das Tool nie an, auch wenn
+  sie denselben Namen tragen. Gibt es in Open WebUI schon eine fremde Sammlung
+  mit demselben Namen, legt das Tool trotzdem eine eigene an und meldet eine
+  **Warnung** (Ereignis 2011): Namen ändern oder die vorhandene mit `adopt`
+  übernehmen.
+- **`state.json` gehört in die Datensicherung.** Geht sie verloren, stellt der
+  nächste Lauf die Zuordnung der Portal-Bereiche aus `portal.db` wieder her.
+  Für Einträge aus `config.yaml` würden neue Sammlungen angelegt; vorher die
+  vorhandenen mit `adopt` wieder zuordnen (`plan` zeigt `[neu]`, wenn etwas
+  fehlt).
+- Ältere Versionen haben eine Markierung `[owui-folder-sync:…]` und
+  „VERWAIST seit …“ in die Beschreibung geschrieben. Der erste Lauf mit dieser
+  Version übernimmt die Zuordnung daraus in `state.json` und entfernt den Text.
 - Name und Beschreibung werden wie die Rechte deklarativ gesetzt: Ändert sich
   `name` in der Konfiguration, wird die Sammlung umbenannt, nicht neu angelegt.
 
@@ -243,7 +252,7 @@ Ablauf:
    dazukommen, wie viele Dateien neu, geändert, gelöscht oder unverändert sind,
    welche Dateien an anderer Stelle neu hochgeladen werden und die Namen der
    Dateien, die entfernt würden.
-2. Der erste `run` setzt Name, Beschreibung (mit Markierung) und Rechte aus der
+2. Der erste `run` setzt Name, Beschreibung und Rechte aus der
    Konfiguration und gleicht den Inhalt an. Ab dann ist die Sammlung eine
    normale, verwaltete Sammlung; `adopt` darf stehen bleiben oder entfernt
    werden.
@@ -269,7 +278,7 @@ Weitere Regeln:
   neu hochgeladen wird, zählt nicht als Löschung. Sperrt er, werden Name und
   Rechte trotzdem übernommen, die Dateien bleiben unverändert. Freigabe wie
   sonst mit `run --source <Name> --allow-mass-delete`.
-- Gehört die Sammlung schon zu einem anderen Quellordner (andere Markierung),
+- Gehört die Sammlung laut `state.json` schon zu einem anderen Quellordner,
   oder gibt es die ID nicht, wird nichts übernommen und ein Fehler gemeldet.
 - Nennt `adopt` einen Unterordner, den es nicht gibt, meldet der Lauf eine
   Warnung.
@@ -330,14 +339,14 @@ Claim schickt (je nach Claim-Regel z. B. `OWUI-KB-Vertrieb` oder
 Verschwindet ein Unterordner (gelöscht oder umbenannt) oder wird ein Eintrag
 aus `config.yaml` entfernt, wird die zugehörige Sammlung **nicht gelöscht**:
 
-- Die Beschreibung erhält den Zusatz `VERWAIST seit <Datum>`.
-- Der Lauf protokolliert eine Warnung und führt die Sammlung in der
-  Zusammenfassung auf.
+- In Open WebUI ändert sich nichts. Das Datum steht in `state.json`, der Lauf
+  protokolliert eine Warnung (Ereignis 2005, „verwaist seit <Datum>“) und führt
+  die Sammlung in der Zusammenfassung und im Portal auf.
 - Ein Admin entscheidet und löscht bei Bedarf von Hand in Open WebUI.
 
 Ein umbenannter Unterordner erscheint damit als neue Sammlung (wird neu
 indexiert), die alte bleibt als „verwaist“ bestehen. Taucht der Ordner wieder
-auf, wird die Markierung entfernt und die Sammlung weiter genutzt.
+auf, wird die Sammlung weiter genutzt.
 
 Fehlt dagegen der **konfigurierte Ordner selbst** (Einzelordner oder Wurzel
 eines Unterordner-Eintrags), lässt sich nicht unterscheiden, ob er gelöscht oder
@@ -355,7 +364,7 @@ ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
    alle Sammlungen dieses Eintrags übersprungen. Fehlende Unterordner gelten dann
    **nicht** als verwaist.
 4. **Abgleich in Open WebUI:** fehlende Gruppen und Sammlungen anlegen, Name,
-   Beschreibung und Rechte angleichen, verwaiste Sammlungen markieren.
+   Beschreibung und Rechte angleichen, verwaiste Sammlungen melden.
 5. **Je Sammlung** (nacheinander; ein Fehler stoppt die anderen nicht):
    1. Quellordner **einmal** mit oikb einlesen und nach `include` und
       `max_file_size` filtern.
@@ -438,6 +447,7 @@ ist für Windows-Admins vertraut.
 | 2008 | Befehl vor oder nach der Replikation fehlgeschlagen |
 | 2009 | Problem mit der Portal-Datenbank |
 | 2010 | Zeitsteuerung im Portal meldet sich nicht oder ein Auftrag wartet zu lange (`portal check-scheduler`) |
+| 2011 | In Open WebUI gibt es schon eine fremde Sammlung mit demselben Namen (es wird trotzdem eine eigene angelegt) |
 
 - **Alarmkanal:** Alarme laufen über eine kleine Schnittstelle (`alerts.Alerter`
   mit einer Methode `send`). Heute gehen sie ins Log und ins

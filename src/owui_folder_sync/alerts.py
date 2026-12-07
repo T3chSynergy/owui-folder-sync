@@ -46,6 +46,7 @@ class EventId(IntEnum):
     HOOK_FAILED = 2008
     PORTAL_PROBLEM = 2009
     SCHEDULER_PROBLEM = 2010
+    NAME_TAKEN = 2011
 
 
 @dataclass(frozen=True)

@@ -322,8 +322,8 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
 - [ ] E1 `.\Test-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$' -RunSync`
       (die deaktivierte Aufgabe wird dafür kurz eingeschaltet) endet mit Exit-Code
       0 oder 1; Ereignis 1000 bzw. 1001.
-- [ ] E2 In Open WebUI: Sammlungen mit den erwarteten Namen, Beschreibung mit
-      Markierung `[owui-folder-sync:…]`, Besitzer ist das Dienstkonto, Leserecht
+- [ ] E2 In Open WebUI: Sammlungen mit den erwarteten Namen, Beschreibung nur
+      mit dem Text aus `description` (sonst leer), Besitzer ist das Dienstkonto, Leserecht
       genau für die Gruppen aus `read_groups`, Dateien vollständig.
 - [ ] E3 Ein Benutzer aus einer Lesegruppe meldet sich per ADFS an und sieht die
       Sammlung, ein Benutzer ohne die Gruppe sieht sie nicht.

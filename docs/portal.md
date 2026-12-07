@@ -111,8 +111,10 @@ Der arbeitet alle wartenden Aufträge nacheinander ab.
 - **Sofort-Replikation**: „Jetzt replizieren“ auf der Bereichsseite legt einen
   Auftrag an; die Zeitsteuerung startet ihn sofort. Ein zweiter Klick, solange
   ein Auftrag des Bereichs wartet oder läuft, wird abgewiesen; zwischen zwei
-  Sofort-Replikationen liegen mindestens `Portal:MinMinutesBetweenRuns` Minuten
-  (Vorgabe 10). Admins starten unter „Zeitpläne“ auch einen Gesamtlauf von Hand.
+  Sofort-Replikationen liegen für Bearbeiter mindestens
+  `Portal:MinMinutesBetweenRuns` Minuten (Vorgabe 10, 0 = keine Sperre; setzen mit
+  `Install-OwuiPortal.ps1 -MinMinutesBetweenRuns`). Für Admins gilt diese Sperre
+  nicht. Admins starten unter „Zeitpläne“ auch einen Gesamtlauf von Hand.
 - **Genau einmal**: Ein Termin wird in der Datenbank als ausgelöst markiert
   (Vergleich und Tausch), bevor der Auftrag entsteht. Laufen beim Recycling kurz
   zwei Arbeitsprozesse, löst trotzdem nur einer den Termin aus. Wartet oder läuft
@@ -283,7 +285,8 @@ SPN und gibt den Befehl aus, falls er fehlt.
 ### Einstellungen
 
 `appsettings.Production.json` im Programmordner des Portals (vom Skript
-geschrieben, bei Updates unverändert):
+geschrieben; bei Updates bleibt sie, nur ausdrücklich angegebene Parameter wie
+`-AdminGroups` oder `-MinMinutesBetweenRuns` ersetzen einzelne Werte):
 
 | Einstellung | Bedeutung |
 | --- | --- |
@@ -291,7 +294,7 @@ geschrieben, bei Updates unverändert):
 | `AdminGroups` | Windows-Gruppen der Admins |
 | `DefaultDomain` | Domäne für Gruppen ohne Präfix |
 | `OpenWebUiUrl` | Adresse von Open WebUI für Links auf Sammlungen |
-| `MinMinutesBetweenRuns` | Mindestabstand zwischen zwei Sofort-Replikationen eines Bereichs |
+| `MinMinutesBetweenRuns` | Mindestabstand zwischen zwei Sofort-Replikationen eines Bereichs für Bearbeiter (Admins ohne Sperre) |
 | `AllowedFileTypes` | optional: Dateitypen, aus denen Bearbeiter wählen dürfen |
 | `SyncExecutable`, `SyncConfig` | `owui-folder-sync.exe` und `config.yaml`: Sync, Vorschau und Prüfung |
 | `PreviewTimeoutSeconds` | Zeitlimit der Vorschau |

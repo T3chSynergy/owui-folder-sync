@@ -98,6 +98,10 @@
 .PARAMETER AllowedFileTypes
     Optional: Dateimuster, aus denen Bearbeiter wählen dürfen (z. B. '*.pdf','*.docx').
 
+.PARAMETER MinMinutesBetweenRuns
+    Mindestabstand in Minuten zwischen zwei Sofort-Replikationen eines Bereichs
+    für Bearbeiter (Vorgabe 10, 0 = keine Sperre). Für Admins gilt keine Sperre.
+
 .PARAMETER KeepWindowsTask
     Die tägliche Aufgabe "Synchronisation" nicht ausschalten und keinen Zeitplan
     für den Gesamtlauf anlegen (z. B. wenn ein anderer Server die Läufe startet).
@@ -146,6 +150,9 @@ param(
     [string] $OpenWebUiUrl,
 
     [string[]] $AllowedFileTypes,
+
+    [ValidateRange(0, 1440)]
+    [int] $MinMinutesBetweenRuns = 10,
 
     [switch] $KeepWindowsTask,
 
@@ -257,33 +264,52 @@ Write-OwuiOk 'kopiert.'
 
 # 3. Einstellungen ------------------------------------------------------------
 Write-OwuiStep 'Einstellungen (appsettings.Production.json)'
-$given = $AdminGroups -or $DefaultDomain -or $OpenWebUiUrl -or $AllowedFileTypes
+$settingNames = 'AdminGroups', 'DefaultDomain', 'OpenWebUiUrl', 'AllowedFileTypes', 'MinMinutesBetweenRuns'
+$given = @($settingNames | Where-Object { $PSBoundParameters.ContainsKey($_) })
 if ((Test-Path -LiteralPath $settingsFile) -and -not $given) {
     Write-OwuiOk "$settingsFile ist vorhanden und bleibt unverändert."
 }
 else {
+    # Vorhandene Werte bleiben, nur die angegebenen Parameter werden ersetzt.
+    $old = $null
+    if (Test-Path -LiteralPath $settingsFile) {
+        $old = (Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | ConvertFrom-Json).Portal
+    }
+    $oldValue = {
+        param([string] $Name)
+        if ($old -and $old.PSObject.Properties[$Name]) { $old.$Name }
+    }
+    if (-not $PSBoundParameters.ContainsKey('AdminGroups')) { $AdminGroups = & $oldValue 'AdminGroups' }
     if (-not $AdminGroups) {
         throw 'Bei der Erstinstallation -AdminGroups angeben (Windows-Gruppe der Portal-Admins).'
     }
+    if (-not $DefaultDomain) { $DefaultDomain = & $oldValue 'DefaultDomain' }
     if (-not $DefaultDomain) { $DefaultDomain = $env:USERDOMAIN }
+    if (-not $OpenWebUiUrl) { $OpenWebUiUrl = & $oldValue 'OpenWebUiUrl' }
     if (-not $OpenWebUiUrl) {
         $line = Select-String -LiteralPath $configFile -Pattern '^\s+url:\s*(\S+)' | Select-Object -First 1
         if ($line) { $OpenWebUiUrl = $line.Matches[0].Groups[1].Value.Trim('"', "'") }
     }
+    if (-not $PSBoundParameters.ContainsKey('AllowedFileTypes')) { $AllowedFileTypes = & $oldValue 'AllowedFileTypes' }
+    if (-not $PSBoundParameters.ContainsKey('MinMinutesBetweenRuns')) {
+        $oldMinutes = & $oldValue 'MinMinutesBetweenRuns'
+        if ($null -ne $oldMinutes) { $MinMinutesBetweenRuns = [int] $oldMinutes }
+    }
     $settings = [ordered]@{
         Portal = [ordered]@{
-            Database         = $database
-            AdminGroups      = @($AdminGroups)
-            DefaultDomain    = $DefaultDomain
-            OpenWebUiUrl     = $OpenWebUiUrl
-            AllowedFileTypes = @($AllowedFileTypes | Where-Object { $_ })
-            SyncExecutable   = $toolExe
-            SyncConfig       = $configFile
+            Database              = $database
+            AdminGroups           = @($AdminGroups)
+            DefaultDomain         = $DefaultDomain
+            OpenWebUiUrl          = $OpenWebUiUrl
+            AllowedFileTypes      = @($AllowedFileTypes | Where-Object { $_ })
+            MinMinutesBetweenRuns = $MinMinutesBetweenRuns
+            SyncExecutable        = $toolExe
+            SyncConfig            = $configFile
         }
     }
     $json = $settings | ConvertTo-Json -Depth 4
     [IO.File]::WriteAllText($settingsFile, $json, (New-Object Text.UTF8Encoding $false))
-    Write-OwuiOk "$settingsFile geschrieben."
+    Write-OwuiOk "$settingsFile geschrieben (Mindestabstand Sofort-Replikation: $MinMinutesBetweenRuns Minuten, Admins ohne Sperre)."
 }
 
 # 4. Datenbank ----------------------------------------------------------------
