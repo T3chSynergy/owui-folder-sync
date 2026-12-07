@@ -6,9 +6,11 @@ wurden (Stand: Dezember 2026).
 
 ## Ziel in einem Satz
 
-Ausgewählte Ordner auf den Fileservern werden **einmal täglich und nur in eine
-Richtung** (Fileserver → Open WebUI) in Wissenssammlungen repliziert. Jede
-Sammlung ist nur für die zuständigen Bereiche **lesend** freigegeben.
+Ausgewählte Ordner auf den Fileservern werden **zeitgesteuert (in der Regel
+einmal täglich) und nur in eine Richtung** (Fileserver → Open WebUI) in
+Wissenssammlungen repliziert. Jede Sammlung ist nur für die zuständigen Bereiche
+**lesend** freigegeben. Bereiche pflegen Admins und Fachbereiche im
+Self-Service-Portal; dort lassen sich Läufe auch sofort starten und abbrechen.
 
 ## Grundprinzipien
 
@@ -35,8 +37,9 @@ Grundlage ist oikb 0.6.1 (benötigt Open WebUI ab 0.9.6).
 | Sammlung **anlegen** | ❌ (braucht eine fertige `kb-id`) | ✅ |
 | Unterordner der 1. Ebene als eigene Sammlungen erkennen | ❌ | ✅ |
 | **Leserechte** für Gruppen setzen | ❌ | ✅ |
-| Verwaiste Sammlungen erkennen und melden | ❌ | ✅ |
-| Täglicher Lauf, Logging, Alarm | teilweise (Daemon) | ✅ (Aufgabenplanung) |
+| Verwaiste Sammlungen erkennen, melden und auf Wunsch löschen | ❌ | ✅ |
+| Ein Modell je Sammlung aus einer Vorlage | ❌ | ✅ |
+| Zeitpläne, Sofort-Replikation, Abbrechen, Logging, Alarm | teilweise (Daemon) | ✅ (Portal bzw. Aufgabenplanung) |
 
 Für die Lücken braucht owui-folder-sync nur wenige, stabile Aufrufe der
 Open-WebUI-API:
@@ -50,15 +53,20 @@ Open-WebUI-API:
 | Sammlung anlegen | `POST /api/v1/knowledge/create` |
 | Leserechte setzen | `POST /api/v1/knowledge/{id}/access/update` |
 | Name/Beschreibung ändern | `POST /api/v1/knowledge/{id}/update` |
+| Verwaiste Sammlung löschen (nur ausdrücklich) | `DELETE /api/v1/knowledge/{id}/delete` |
+| Modell lesen (404 = fehlt) | `GET /api/v1/models/model?id=…` |
+| Modell anlegen, angleichen, Rechte setzen, löschen | `POST /api/v1/models/create`, `…/models/model/update`, `…/models/model/access/update`, `…/models/model/delete` |
 
-Alles andere (Diff, Upload, Löschen von Dateien) läuft ausschließlich über oikb.
+Alles andere (Diff, Upload, Löschen einzelner Dateien) läuft ausschließlich über
+oikb.
 Geprüft mit Open WebUI 0.13.5.
 
 ### Voraussetzungen in Open WebUI
 
 - API-Keys sind eingeschaltet (`ENABLE_API_KEYS=true`). Ist die Einschränkung
   der Endpunkte für API-Keys aktiv, müssen die Pfade oben und die
-  oikb-Pfade (`/api/v1/knowledge/…`, `/api/v1/files/…`) freigegeben sein.
+  oikb-Pfade (`/api/v1/knowledge/…`, `/api/v1/files/…`) freigegeben sein, mit
+  Modellvorlagen auch `/api/v1/models/…`.
 - Das Dienstkonto hat die Rolle **admin** und einen API-Key.
 - OIDC-Gruppenverwaltung ist eingeschaltet (`ENABLE_OAUTH_GROUP_MANAGEMENT=true`,
   Gruppen-Claim aus ADFS), siehe [Gruppen aus ADFS](#gruppen-aus-adfs-über-oidc).
@@ -66,17 +74,19 @@ Geprüft mit Open WebUI 0.13.5.
 ## Überblick
 
 ```text
-                 Windows Server (AD-Domäne)
-                 Aufgabenplanung, täglich, läuft als gMSA
+                 Windows Server (AD-Domäne), Dienstkonto (gMSA)
+                 Portal im IIS: Zeitpläne, Sofort-Replikation
+                 (ohne Portal: Aufgabenplanung, täglich)
                  ┌──────────────────────────────────────────────┐
 \\fs01\...  ◄────┤ owui-folder-sync                             │
- (SMB, nur       │  1. config.yaml lesen                        │
+ (SMB, nur       │  1. config.yaml und Bereiche (portal.db)     │
   lesen)         │  2. Quellordner ermitteln                    │
                  │  3. Sammlungen anlegen, Leserechte setzen ───┼──► Open WebUI
-                 │  4. je Sammlung: oikb Probelauf → Prüfung    │     (HTTPS,
-                 │  5. je Sammlung: oikb Sync ──────────────────┼──►  API-Key)
-                 │  6. verwaiste Sammlungen melden              │
-                 │  7. Zusammenfassung, Log, Exit-Code          │
+                 │  4. Modelle aus der Vorlage (optional) ──────┼──►  (HTTPS,
+                 │  5. je Sammlung: oikb Probelauf → Prüfung    │     API-Key)
+                 │  6. je Sammlung: oikb Sync ──────────────────┼──►
+                 │  7. verwaiste Sammlungen melden              │
+                 │  8. Zusammenfassung, Verlauf, Log, Exit-Code │
                  └──────────────────────────────────────────────┘
 ```
 
@@ -88,16 +98,18 @@ Geprüft mit Open WebUI 0.13.5.
 | `discovery` | Aus den Einträgen die konkrete Liste der Quellordner bilden |
 | `owui` | Kleiner Client für die oben genannten Open-WebUI-Aufrufe |
 | `reconcile` | Gruppen auflösen/anlegen, Sammlungen anlegen, Rechte angleichen, verwaiste Sammlungen melden |
+| `models` | Modell je Sammlung aus der Modellvorlage anlegen, Wissen und Rechte angleichen |
 | `sync` | Quellordner einlesen und filtern, oikb-Probelauf, Löschschutz, oikb-Sync |
 | `state` | Zuordnung Quellordner → Sammlungs-ID lokal speichern |
 | `alerts` | Alarme hinter einer kleinen Schnittstelle (heute Log und Windows-Ereignisprotokoll) |
 | `logs` | JSON-Logdatei mit täglicher Rotation, Konsolenausgabe |
 | `runtime` | Ablageorte, API-Key (DPAPI), Sperre gegen parallele Läufe |
-| `runner` | Ablauf von `plan` und `run`, Zusammenfassung, Exit-Code |
-| `portal` | Portal-Datenbank `portal.db`: Bereiche lesen, Aufträge abholen, Verlauf schreiben |
-| `jobqueue` | `run --queued`: Sofort-Replikationen aus dem Portal nacheinander abarbeiten |
+| `runner` | Ablauf von `plan` und `run`, Abbrechen und Stand für das Portal, Zusammenfassung, Exit-Code |
+| `portal` | Portal-Datenbank `portal.db`: Bereiche lesen, Aufträge abholen, Stand und Verlauf schreiben |
+| `jobqueue` | `run --queued`: Aufträge aus dem Portal (Zeitpläne, Sofort-Replikation) nacheinander abarbeiten |
+| `watchdog` | `portal check-scheduler`: meldet, wenn die Zeitsteuerung im Portal steht (Ereignis 2010) |
 | `hooks` | Befehle vor und nach der Replikation eines Eintrags |
-| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `orphans` / `store-api-key` / `portal init-db` |
+| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `orphans` / `store-api-key` / `portal init-db` / `portal check-scheduler` / `portal ensure-schedule` |
 | `orphans` | Verwaiste Sammlungen auflisten und auf ausdrücklichen Wunsch löschen |
 
 Dazu kommt das **Self-Service-Portal** (ASP.NET Core im IIS, `portal/`), über das
@@ -175,8 +187,12 @@ Regeln:
 - `exclude` gibt es nur im Modus `subfolders`: Es nennt Unterordner der 1. Ebene,
   die keine eigene Sammlung werden (ohne Groß-/Kleinschreibung, `*` und `?` als
   Platzhalter erlaubt).
-- `include`, `max_file_size`, `max_delete_ratio` und `delete_guard_min_files`
-  stehen unter `defaults` und lassen sich **je Eintrag überschreiben**. Ein Wert
+- `disabled_subfolders` nennt ausgeschaltete Unterordner der 1. Ebene (im Portal
+  „Unterordner an/aus“). Im Modus `folder` fällt ihr Inhalt aus der Sammlung, im
+  Modus `subfolders` werden sie keine Sammlung.
+- `include`, `ignore`, `max_file_size`, `max_delete_ratio` und
+  `delete_guard_min_files` stehen unter `defaults` und lassen sich **je Eintrag
+  überschreiben**. Ein Wert
   am Eintrag ersetzt die Vorgabe vollständig (Listen werden nicht
   zusammengeführt).
 - `include` ist eine **Positivliste** (Whitelist) von Dateimustern. Verglichen
@@ -192,9 +208,21 @@ Regeln:
   bevor oikb den Unterschied zur Sammlung berechnet. Eine Datei, die aus dem
   Filter fällt (z. B. weil `include` enger wird), wird deshalb aus der Sammlung
   entfernt; der Löschschutz greift auch hier.
-- Einzelne Dateien oder Ordner innerhalb einer Sammlung schließt eine
-  `.oikbignore`-Datei im Quellordner aus, die oikb auswertet. Office-Sperrdateien
-  (`~$…`), versteckte Dateien und `Thumbs.db` überspringt oikb ohnehin.
+- `ignore` ist die **Ausschlussliste** für Ordner- und Dateinamen (ohne
+  Groß-/Kleinschreibung, `*` und `?`). Ein Muster ohne `/` gilt für jeden
+  Bestandteil des Pfads (`_Archiv` schließt den Ordner überall aus, `*.tmp` die
+  Dateien), mit `/` für den Pfad im Quellordner (`Handbuch/alt`), mit `/` am Ende
+  nur für Ordner (`*_flat/`). Ausgeschlossene Ordner werden gar nicht erst
+  eingelesen; im Modus `subfolders` wird ein ausgeschlossener Unterordner der
+  1. Ebene keine Sammlung. Der Probelauf nennt je Sammlung die Ordner, die nicht
+  eingelesen wurden.
+- Zusätzlich wertet oikb eine `.oikbignore`-Datei im Quellordner aus.
+  Office-Sperrdateien (`~$…`), versteckte Dateien und `Thumbs.db` überspringt
+  oikb ohnehin.
+- `model_template` (optional) erzeugt je Sammlung ein Modell, siehe
+  [Ein Modell je Sammlung](#ein-modell-je-sammlung-model_template).
+- `hooks` (optional) sind Befehle vor und nach der Replikation eines Eintrags,
+  siehe [portal.md](portal.md#befehle-vor-und-nach-der-replikation).
 
 ## Sammlungen und Rechte
 
@@ -409,10 +437,11 @@ ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
    alle Sammlungen dieses Eintrags übersprungen. Fehlende Unterordner gelten dann
    **nicht** als verwaist.
 4. **Abgleich in Open WebUI:** fehlende Gruppen und Sammlungen anlegen, Name,
-   Beschreibung und Rechte angleichen, verwaiste Sammlungen melden.
+   Beschreibung und Rechte angleichen, Modelle aus der Vorlage anlegen bzw.
+   Wissen und Rechte angleichen, verwaiste Sammlungen melden.
 5. **Je Sammlung** (nacheinander; ein Fehler stoppt die anderen nicht):
-   1. Quellordner **einmal** mit oikb einlesen und nach `include` und
-      `max_file_size` filtern.
+   1. Quellordner **einmal** mit oikb einlesen (ausgeschlossene Ordner werden
+      nicht betreten) und nach `ignore`, `include` und `max_file_size` filtern.
    2. **Probelauf**: oikb berechnet mit derselben Dateiliste, was neu, geändert
       und gelöscht würde (`sync_diff`, ändert nichts).
    3. **Löschschutz:**
@@ -426,8 +455,16 @@ ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
         anderer Stelle neu hochgeladen (z. B. weil ein Unterordner umbenannt
         wurde), ist das keine Löschung.
    4. **Sync** mit oikb und genau dieser Dateiliste.
-6. **Zustand** speichern, **Zusammenfassung** schreiben und mit passendem
-   Exit-Code beenden.
+6. **Zustand** speichern, **Zusammenfassung** und Verlauf (`portal.db`)
+   schreiben und mit passendem Exit-Code beenden.
+
+**Abbrechen und Stand (Aufträge aus dem Portal):** Vor jeder Sammlung und, über
+oikb, vor jeder Datei prüft der Lauf, ob im Portal „Abbrechen“ gedrückt wurde
+(höchstens alle 5 Sekunden eine Abfrage an `portal.db`). Dann endet er nach der
+Datei, die gerade hochgeladen wird; die Sammlung steht auf „abgebrochen“, der
+nächste Lauf holt den Rest nach, und nichts wird als verwaist markiert.
+Hochgeladene Dateien werden gezählt; etwa einmal pro Minute steht ein grober
+Stand am Auftrag („Sammlung 2 von 5: …, 120 von 800 Datei(en) hochgeladen“).
 
 `owui-folder-sync plan` führt die Schritte 1, 3, 4 und 5.1–5.3 aus, ohne etwas
 zu verändern (auch keine Gruppen), und zeigt das Ergebnis.
@@ -453,20 +490,21 @@ kleinen SQLite-Datei. Sie liegt unter `<state_dir>\oikb\`.
 | Thema | Entscheidung |
 | --- | --- |
 | Server | Windows Server in derselben AD-Domäne wie die Fileserver |
-| Start | **Aufgabenplanung**, täglich nachts (z. B. 02:00), kein Dauerdienst |
-| Konto | **gMSA** (Group Managed Service Account), Recht „Als Batchauftrag anmelden“ |
+| Start | Mit Portal: **Zeitsteuerung im App-Pool** des Portals (Zeitpläne je Bereich und Gesamtlauf, Sofort-Replikation), startet den Sync als eigenen Prozess. Ohne Portal: **Aufgabenplanung**, täglich nachts (z. B. 02:00) |
+| Konto | **gMSA** (Group Managed Service Account), Recht „Als Batchauftrag anmelden“; App-Pool und Aufgaben laufen unter diesem Konto (Test-Server auch mit normalem Konto) |
 | Zugriff Fileserver | SMB über UNC-Pfade, Kerberos über das gMSA, nur **Lese**rechte (Share + NTFS) |
 | Zugriff Open WebUI | HTTPS mit API-Key des Admin-Dienstkontos |
 | API-Key | Mit DPAPI für das gMSA verschlüsselt in `C:\ProgramData\owui-folder-sync\`, NTFS-Rechte nur für gMSA und Admins |
-| Parallelität | Ein Lauf zur Zeit (Sperrdatei). Läuft der Vorgänger noch, endet der neue Lauf mit Warnung |
-| Installation | Python-Umgebung unter `C:\Program Files\owui-folder-sync\`, Konfiguration unter `C:\ProgramData\owui-folder-sync\` |
+| Parallelität | Ein Lauf zur Zeit (Sperrdatei). Läuft der Vorgänger noch, endet ein von Hand oder per Aufgabe gestarteter Lauf mit Warnung; Aufträge aus dem Portal warten bis zu `Portal:WaitForLockMinutes` |
+| Installation | Python-Umgebung und Portal unter `C:\Program Files\owui-folder-sync\` (Vorgabe aller Skripte), Konfiguration, Zustand und `portal.db` unter `C:\ProgramData\owui-folder-sync\` |
 
 Wie das auf dem Server eingerichtet wird (Skripte, Rechte, API-Key unter dem
-gMSA, Abnahme), steht in [installation-windows.md](installation-windows.md).
+gMSA, Abnahme), steht in [installation-windows.md](installation-windows.md),
+das Portal in [portal.md](portal.md), Updates in [update.md](update.md).
 
-Der oikb-Daemon (eigener Scheduler mit HTTP-Schnittstelle) ist für einen
-täglichen Lauf nicht nötig. Die Aufgabenplanung braucht keinen offenen Port und
-ist für Windows-Admins vertraut.
+Der oikb-Daemon (eigener Scheduler mit HTTP-Schnittstelle) wird nicht genutzt.
+Die Zeitsteuerung übernimmt das Portal, das ohnehin im IIS läuft; ohne Portal
+die Aufgabenplanung. Beides braucht keinen zusätzlichen offenen Port.
 
 ## Logging und Überwachung
 
@@ -506,7 +544,7 @@ ist für Windows-Admins vertraut.
 | 0 | Alles erfolgreich |
 | 1 | Lauf vollständig, aber mit Warnungen (verwaiste Sammlungen, übersprungene Dateien) |
 | 2 | Mindestens eine Sammlung fehlgeschlagen oder durch den Löschschutz übersprungen |
-| 3 | Lauf abgebrochen (Konfiguration fehlerhaft, Open WebUI nicht erreichbar, Sperre) |
+| 3 | Lauf abgebrochen (Konfiguration fehlerhaft, Open WebUI nicht erreichbar, Sperre, Abbrechen im Portal) |
 
 - Später optional: Benachrichtigung per Webhook (z. B. Teams) oder E-Mail bei
   Code ≥ 2, siehe Alarmkanal oben.
@@ -515,7 +553,9 @@ ist für Windows-Admins vertraut.
 
 | Ebene | Inhalt | Wo |
 | --- | --- | --- |
-| Unit-Tests (pytest) | Konfiguration, Ordnerermittlung, Namensschema, Löschschutz, Zustand; Open WebUI und oikb gemockt | lokal und in GitHub Actions |
+| Unit-Tests (pytest) | Konfiguration, Ordnerermittlung, Namensschema, Löschschutz, Zustand, Portal-Datenbank, Aufträge, Abbrechen, Modelle; gegen eine Open-WebUI-Attrappe | lokal und in GitHub Actions |
+| Portal-Tests (`dotnet test`) | Seiten, Rechte, Zeitsteuerung, Prüfungen; Portal im Speicher mit Test-Anmeldung | lokal und in GitHub Actions |
+| Probe-Installation | Alle Skripte, Aufgaben, DPAPI, Portal im echten IIS, Sofort-Replikation, Recycling, Abbrechen; Windows-Runner mit lokalem Konto und Attrappe | GitHub Actions (Windows) |
 | Integrationstest | Echte Open WebUI (`openwebui/open-webui:0.13.5`) in Docker, Testordner auf der Platte; prüft Anlegen, Gruppen, Rechte, Sync, Filter, Löschung, verwaist, Löschschutz, nicht erreichbaren Share, verlorenen Zustand | GitHub Actions (eigener Job) bzw. lokal mit `OWUI_TEST_URL` |
 | Abnahme auf Windows | UNC-Pfade, gMSA, Aufgabenplanung, Ereignisprotokoll gegen eine Test-Instanz | einmalig und vor größeren Updates auf einem Test-Server |
 

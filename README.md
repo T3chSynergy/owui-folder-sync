@@ -1,13 +1,14 @@
 # owui-folder-sync
 
-Tägliche Einweg-Synchronisation von Ordnern auf unseren Fileservern in
-Wissenssammlungen (Knowledge Collections) von [Open WebUI](https://openwebui.com).
+Zeitgesteuerte Einweg-Synchronisation von Ordnern auf unseren Fileservern in
+Wissenssammlungen (Knowledge Collections) von [Open WebUI](https://openwebui.com),
+mit Self-Service-Portal für die Fachbereiche.
 
-> **Status:** Der Kern ist fertig (`validate`, `plan`, `run`) und gegen eine
-> echte Open WebUI in Docker getestet. Installationsskripte und Anleitung für
-> Windows Server liegen vor ([docs/installation-windows.md](docs/installation-windows.md));
-> die Abnahme auf dem Server (UNC-Pfade, gMSA, Aufgabenplanung,
-> Ereignisprotokoll) steht noch aus.
+> **Status:** Sync und Portal sind fertig und gegen eine echte Open WebUI in
+> Docker sowie in einer Probe-Installation auf Windows getestet. Auf einem
+> Test-Server läuft der Betrieb mit Portal und normalem Dienstkonto
+> ([docs/test-ohne-gmsa.md](docs/test-ohne-gmsa.md)). Die Abnahme mit gMSA
+> ([docs/installation-windows.md](docs/installation-windows.md)) steht noch aus.
 
 ## Worum geht es?
 
@@ -18,8 +19,9 @@ damit die KI bei Fragen zu diesen Inhalten unterstützen kann.
 
 - **Führendes System bleibt der Fileserver.** Daten werden nicht verschoben,
   sondern nur nach Open WebUI repliziert (Einweg: Fileserver → Open WebUI).
-- **Täglicher Abgleich.** Änderungen auf dem Fileserver landen spätestens am
-  nächsten Tag in der Wissenssammlung.
+- **Zeitgesteuerter Abgleich.** Änderungen auf dem Fileserver landen mit dem
+  nächsten Lauf in der Wissenssammlung (in der Regel täglich, nach Zeitplan je
+  Bereich oder sofort auf Knopfdruck im Portal).
 - **Lesender Zugriff je Bereich.** Jede Wissenssammlung wird in Open WebUI über
   Berechtigungen nur für die zuständigen Bereiche (Gruppen) lesend freigegeben.
 
@@ -42,7 +44,8 @@ beschäftigen. Dieses Projekt kümmert sich um:
 2. das **Ermitteln der Ordner** (inkl. Unterordner-Modus),
 3. das **Steuern von oikb** für jede Sammlung,
 4. das **Setzen der Leseberechtigungen** für die zuständigen Bereiche,
-5. den **zeitgesteuerten Betrieb** sowie Logging.
+5. auf Wunsch ein **Modell je Sammlung** aus einer Vorlage,
+6. den **zeitgesteuerten Betrieb** mit Portal, Logging und Alarmen.
 
 ### Zwei Modi je Quellordner
 
@@ -56,8 +59,9 @@ Fileserver ein neuer Unterordner angelegt wird.
 
 ## Betrieb
 
-- Läuft als **geplante Aufgabe auf einem Windows Server** in derselben
-  Active-Directory-Domäne wie die Fileserver.
+- Läuft auf einem **Windows Server** in derselben Active-Directory-Domäne wie
+  die Fileserver. Mit Portal startet dessen Zeitsteuerung im IIS-App-Pool die
+  Läufe, ohne Portal eine geplante Aufgabe.
 - Zugriff auf die Fileserver per **SMB** mit einem eigenen Dienstkonto (gMSA), das auf den
   freigegebenen Ordnern nur **Leserechte** benötigt.
 - Verbindung zu Open WebUI über einen API-Schlüssel eines dafür vorgesehenen
@@ -77,8 +81,9 @@ Entscheidungen:
 - **Python**, oikb wird als gepinnte Bibliothek eingebunden.
 - **Löschungen werden gespiegelt.** Eine Sicherung verhindert Massenlöschungen,
   wenn ein Share nicht erreichbar oder plötzlich leer ist.
-- **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden nur gemeldet,
-  nicht gelöscht. In der Beschreibung der Sammlung steht nur Ihr eigener Text.
+- **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden gemeldet und
+  nur auf ausdrücklichen Wunsch eines Admins gelöscht (`orphans --delete` oder
+  Portal). In der Beschreibung der Sammlung steht nur der Text aus `description`.
 - **Leserechte** je Bereich über eigene AD-Gruppen. Sie kommen per OIDC aus
   ADFS nach Open WebUI; fehlt eine Gruppe noch (niemand hat sich angemeldet),
   legt das Tool sie mit exakt diesem Namen an. Besitzer der Sammlungen ist ein
@@ -90,17 +95,19 @@ Entscheidungen:
 - **Vorhandene Sammlungen** lassen sich über `adopt` (ID der Sammlung)
   übernehmen; Dateien mit gleichem Namen, Ordner und Inhalt werden dabei nicht
   neu hochgeladen. `plan` zeigt vorher genau, was sich ändert.
-- **Dateitypen** als Positivliste und ein **Größenlimit** (Vorgabe 1 GB), beides
-  global und je Eintrag einstellbar.
-- **Täglicher Lauf** über die Windows-Aufgabenplanung unter einem gMSA, mit
-  Portal über dessen Zeitpläne.
+- **Dateitypen** als Positivliste, eine **Ausschlussliste** für Ordner- und
+  Dateinamen und ein **Größenlimit** (Vorgabe 1 GB), alles global und je
+  Eintrag einstellbar.
+- **Zeitsteuerung** über die Zeitpläne des Portals unter einem gMSA, ohne Portal
+  über die Windows-Aufgabenplanung.
 - **Self-Service-Portal** (optional, ASP.NET Core im IIS mit Windows-Anmeldung):
   Admins legen Bereiche an und ordnen Windows-Gruppen zu; die Fachbereiche
   schalten Unterordner an und aus, pflegen Dateitypen und Ausschlussliste und
   stoßen eine Sofort-Replikation an. Der App-Pool ist zugleich der Sync-Dienst:
-  Zeitpläne je Bereich und für den Gesamtlauf, Abbrechen laufender
-  Synchronisationen, Wächter. Mit Verlauf, Änderungsprotokoll und Befehlen
-  vor/nach der Replikation. Siehe [docs/portal.md](docs/portal.md).
+  Zeitpläne je Bereich und für den Gesamtlauf, grober Stand laufender
+  Synchronisationen und Abbrechen nach der aktuellen Datei, Wächter. Mit
+  Verlauf, Änderungsprotokoll, verwaisten Sammlungen und Befehlen vor/nach der
+  Replikation. Siehe [docs/portal.md](docs/portal.md).
 
 ## Entwicklung
 
@@ -145,22 +152,29 @@ einer Open-WebUI-Attrappe, siehe
 | Befehl | Zweck |
 | --- | --- |
 | `validate` | Konfiguration prüfen und zusammenfassen, ohne Open WebUI anzufassen |
-| `plan [--source NAME]` | Zeigen, was ein Lauf ändern würde (ändert nichts) |
-| `run [--source NAME] [--allow-mass-delete]` | Synchronisation ausführen |
+| `plan [--source NAME \| --entry NAME]` | Zeigen, was ein Lauf ändern würde (ändert nichts); `--entry` wählt einen Eintrag bzw. Bereich |
+| `run [--source NAME \| --entry NAME] [--allow-mass-delete]` | Synchronisation ausführen |
+| `run --queued [--wait MIN]` | Aufträge aus dem Portal abarbeiten (startet das Portal selbst) |
 | `orphans [--json] [--delete ID]` | Verwaiste Sammlungen auflisten; mit `--delete` eine davon samt Dateien in Open WebUI löschen (nur ausdrücklich, nie automatisch) |
 | `store-api-key` | API-Key von der Standardeingabe lesen und in `api_key_file` speichern (unter Windows DPAPI-verschlüsselt für das ausführende Konto) |
+| `portal init-db` | `portal.db` anlegen oder auf die aktuelle Schema-Version heben |
+| `portal check-scheduler` | Wächter: Ereignis 2010, wenn die Zeitsteuerung des Portals steht |
+| `portal ensure-schedule --time HH:MM` | Zeitplan für den Gesamtlauf anlegen, falls es keinen gibt (nutzt `Install-OwuiPortal.ps1`) |
 
 Den API-Key liest das Tool aus `api_key_file` oder, falls gesetzt, aus der
 Umgebungsvariable `OWUI_FOLDER_SYNC_API_KEY`.
 
 Exit-Codes: 0 = alles in Ordnung, 1 = Warnungen, 2 = einzelne Sammlungen
-fehlgeschlagen, 3 = Lauf abgebrochen (z. B. Konfiguration fehlerhaft).
+fehlgeschlagen, 3 = Lauf abgebrochen (z. B. Konfiguration fehlerhaft oder
+Abbrechen im Portal).
 
 ## Mitarbeit
 
 Jeder Pull Request wird automatisch per GitHub Actions geprüft: Python (ruff,
-mypy, pytest), Markdown, YAML, Workflow-Dateien, Datei-Hygiene und Suche nach
-versehentlich eingecheckten Geheimnissen. Dieselben Prüfungen lassen sich lokal
+mypy, pytest), Portal (.NET: Build, Tests, Format), Integrationstest gegen Open
+WebUI in Docker, PowerShell-Skripte und Probe-Installation auf Windows,
+Markdown, YAML, Workflow-Dateien, Datei-Hygiene und Suche nach versehentlich
+eingecheckten Geheimnissen. Dieselben Prüfungen lassen sich lokal
 ausführen:
 
 ```bash
