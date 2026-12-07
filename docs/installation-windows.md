@@ -385,6 +385,8 @@ Aufgabenplanung und wechselt nicht automatisch.
 
 ## Update
 
+Schritt für Schritt mit Portal: [update.md](update.md).
+
 Neuen Stand des Repositorys entpacken und das Programm aktualisieren (uv nur,
 wenn sich dessen Version geändert hat; das Skript meldet sonst „bereits
 installiert“):

@@ -23,7 +23,7 @@
     Ein Kennwort wird hier nicht gebraucht.
 
 .PARAMETER InstallDir
-    Programmordner aus Schritt 2, z. B. "C:\Program Files\owui-folder-sync".
+    Programmordner aus Schritt 2. Vorgabe: "C:\Program Files\owui-folder-sync".
 
 .PARAMETER DataDir
     Daten- und Konfigurationsordner, z. B. "C:\ProgramData\owui-folder-sync".
@@ -42,8 +42,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [string] $InstallDir,
+    [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
     [Parameter(Mandatory)]
     [string] $DataDir,

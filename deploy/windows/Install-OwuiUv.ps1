@@ -18,7 +18,7 @@
     uv.exe ersetzt.
 
 .PARAMETER InstallDir
-    Programmordner von owui-folder-sync, z. B. "C:\Program Files\owui-folder-sync".
+    Programmordner von owui-folder-sync. Vorgabe: "C:\Program Files\owui-folder-sync".
     uv landet in <InstallDir>\bin.
 
 .PARAMETER UvVersion
@@ -33,8 +33,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [string] $InstallDir,
+    [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string] $UvVersion = '0.11.32',

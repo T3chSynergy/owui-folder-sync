@@ -25,7 +25,7 @@
     selbst. Es wird abgefragt, wenn -Credential fehlt. Ein gMSA braucht keins.
 
 .PARAMETER InstallDir
-    Programmordner, z. B. "C:\Program Files\owui-folder-sync".
+    Programmordner. Vorgabe: "C:\Program Files\owui-folder-sync".
 
 .PARAMETER DataDir
     Datenordner, z. B. "C:\ProgramData\owui-folder-sync".
@@ -48,8 +48,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [string] $InstallDir,
+    [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
     [Parameter(Mandatory)]
     [string] $DataDir,

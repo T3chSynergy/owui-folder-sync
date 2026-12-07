@@ -25,7 +25,7 @@
     Quellstand.
 
 .PARAMETER InstallDir
-    Programmordner, z. B. "C:\Program Files\owui-folder-sync".
+    Programmordner. Vorgabe: "C:\Program Files\owui-folder-sync".
 
 .PARAMETER SourcePath
     Ordner mit dem Quellstand (enthält pyproject.toml und uv.lock).
@@ -36,8 +36,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [string] $InstallDir,
+    [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
     [string] $SourcePath = (Join-Path $PSScriptRoot '..\..')
 )
