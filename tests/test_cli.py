@@ -23,6 +23,13 @@ def test_validate_ok(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Löschschutz: über 30% Löschungen (mindestens 5 Dateien)" in out
 
 
+def test_main_uses_system_trust_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[bool] = []
+    monkeypatch.setattr(cli.truststore, "inject_into_ssl", lambda: calls.append(True))
+    assert cli.main(["--config", EXAMPLE, "validate"]) == ExitCode.OK
+    assert calls == [True]
+
+
 def test_validate_invalid_config(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     config = tmp_path / "config.yaml"
     config.write_text("openwebui:\n  url: https://x.local\nsources: []\n", encoding="utf-8")
