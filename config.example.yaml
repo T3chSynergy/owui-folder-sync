@@ -36,6 +36,9 @@ sources:
     read_groups: ["OWUI-KB-Vertrieb"]
     # optional: Beschreibung der Sammlung in Open WebUI
     description: "Vertriebshandbuch mit Preisen, Prozessen und Vorlagen"
+    # optional: je Sammlung ein eigenes Modell nach dem Vorbild dieses Modells in Open WebUI
+    # anlegen, mit der Sammlung als Wissen (ID aus .../workspace/models/edit?id=<ID>)
+    # model_template: "vorlage-fachbereich"
     # optional: Unterordner der 1. Ebene herausfiltern (im Portal "ausschalten")
     # disabled_subfolders: ["Intern"]
     # optional: Befehle vor und nach der Replikation (Shell des Systems, Konto des Syncs).

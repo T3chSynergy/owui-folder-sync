@@ -45,6 +45,10 @@ public sealed class Area
     public string? HookBefore { get; set; }
     public string? HookAfter { get; set; }
     public int? HookTimeout { get; set; }
+
+    /// <summary>ID eines Modells in Open WebUI: Vorlage für ein eigenes Modell je Sammlung.</summary>
+    public string? ModelTemplate { get; set; }
+
     public bool Enabled { get; set; } = true;
     public string CreatedAt { get; set; } = "";
     public string UpdatedAt { get; set; } = "";
@@ -178,6 +182,7 @@ public sealed record CollectionInfo(
     string? Subfolder,
     string Name,
     string? KbId,
+    string? ModelId,
     string? Status,
     string? Message,
     int Added,

@@ -101,7 +101,7 @@
                     </td>
                     @if (a.IsSubfolders)
                     {
-                        <td>@if (c is not null) { if (Model.CollectionLink(c) is { } link) { <a href="@link" target="_blank" rel="noopener">@c.Name</a> } else { @c.Name } }</td>
+                        <td>@if (c is not null) { if (Model.CollectionLink(c) is { } link) { <a href="@link" target="_blank" rel="noopener">@c.Name</a> } else { @c.Name } if (Model.ModelLink(c) is { } chat) { <text> · </text><a href="@chat" target="_blank" rel="noopener">Modell</a> } }</td>
                         <td>@if (c is not null) { <span class="status s-@c.Status">@RunStatuses.Label(c.Status)</span> <span class="small">@c.Added neu, @c.Modified geändert, @c.Deleted entfernt, @c.Unchanged unverändert</span> }</td>
                     }
                 </tr>
@@ -113,6 +113,7 @@
     {
         <p>Wissenssammlung:
             @if (Model.CollectionLink(single) is { } link) { <a href="@link" target="_blank" rel="noopener">@single.Name</a> } else { @single.Name }
+            @if (Model.ModelLink(single) is { } chat) { <text> · </text><a href="@chat" target="_blank" rel="noopener">Modell</a> }
             · <span class="status s-@single.Status">@RunStatuses.Label(single.Status)</span></p>
     }
 </section>

@@ -1,4 +1,4 @@
--- Schema der Portal-Datenbank (portal.db), Version 2.
+-- Schema der Portal-Datenbank (portal.db), Version 3.
 -- Gemeinsame Quelle für owui-folder-sync (portal init-db) und die Tests des Portals.
 -- Jede Änderung braucht eine neue Version (SCHEMA_VERSION in portal.py) und eine Migration.
 CREATE TABLE IF NOT EXISTS areas (
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS areas (
     hook_before             TEXT,
     hook_after              TEXT,
     hook_timeout            INTEGER,
+    model_template          TEXT,
     enabled                 INTEGER NOT NULL DEFAULT 1,
     created_at              TEXT NOT NULL,
     updated_at              TEXT NOT NULL,
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS collections (
     subfolder    TEXT,
     name         TEXT NOT NULL,
     kb_id        TEXT,
+    model_id     TEXT,
     status       TEXT,
     message      TEXT,
     added        INTEGER NOT NULL DEFAULT 0,

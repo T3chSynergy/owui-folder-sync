@@ -266,10 +266,12 @@ public sealed class PortalTests : IDisposable
     public async Task Admin_creates_and_updates_area()
     {
         var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
-        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(path));
+        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich",
+            AreaForm(path, ("Form.ModelTemplate", " vorlage ")));
         Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
         var a = Assert.Single(Store.ListAreas());
         Assert.Equal("Vertrieb", a.Name);
+        Assert.Equal("vorlage", a.ModelTemplate);
         Assert.Equal(200L * 1024 * 1024, a.MaxFileSize);
         Assert.Equal(0.4, a.MaxDeleteRatio);
         Assert.Equal("echo vorher", a.HookBefore);
@@ -384,14 +386,15 @@ public sealed class PortalTests : IDisposable
                 INSERT INTO runs (id, started_at, finished_at, trigger, exit_code, summary)
                     VALUES (7, '2026-12-06T02:00:00+00:00', '2026-12-06T02:05:00+00:00', 'scheduled', 0, 'Zusammenfassung XYZ');
                 INSERT INTO run_areas (run_id, area_id, status, added) VALUES (7, $id, 'ok', 3);
-                INSERT INTO collections (path_key, area_id, subfolder, name, kb_id, status, unchanged, last_run_id, updated_at)
-                    VALUES ('x\netz', $id, 'Netz', 'Technik – Netz', 'kb-123', 'ok', 5, 7, '2026-12-06T02:05:00+00:00');
+                INSERT INTO collections (path_key, area_id, subfolder, name, kb_id, model_id, status, unchanged, last_run_id, updated_at)
+                    VALUES ('x\netz', $id, 'Netz', 'Technik – Netz', 'kb-123', 'owui-folder-sync-abc', 'ok', 5, 7, '2026-12-06T02:05:00+00:00');
                 """;
             cmd.Parameters.AddWithValue("$id", id);
             cmd.ExecuteNonQuery();
         }
         var html = await Editor().GetStringAsync($"/bereich/{id}");
         Assert.Contains("https://owui.test/workspace/knowledge/kb-123", html);
+        Assert.Contains("https://owui.test/?models=owui-folder-sync-abc", html);
         Assert.Contains("Zeitplan", html);
         Assert.Contains("+3", html);
 

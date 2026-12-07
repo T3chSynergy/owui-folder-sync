@@ -18,7 +18,8 @@ public sealed class OrphansModel(ISyncCli cli, PortalStore store, IOptions<Porta
         [property: JsonPropertyName("source")] string Source,
         [property: JsonPropertyName("since")] string Since,
         [property: JsonPropertyName("files")] int? Files,
-        [property: JsonPropertyName("exists")] bool Exists);
+        [property: JsonPropertyName("exists")] bool Exists,
+        [property: JsonPropertyName("model_id")] string? ModelId = null);
 
     public List<Orphan> Orphans { get; private set; } = [];
     public string? Error { get; private set; }

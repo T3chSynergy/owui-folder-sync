@@ -83,6 +83,7 @@ class MockState:
     api_key: str
     groups: list[dict[str, Any]] = field(default_factory=list)
     knowledge: dict[str, Knowledge] = field(default_factory=dict)
+    models: dict[str, dict[str, Any]] = field(default_factory=dict)
     rejected: int = 0
     requests: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -96,6 +97,7 @@ class MockState:
             "requests": self.requests,
             "rejected": self.rejected,
             "groups": [g["name"] for g in self.groups],
+            "models": list(self.models.values()),
             "knowledge": [
                 {
                     **kb.to_api(),
@@ -128,7 +130,7 @@ class Api:
     def __init__(self, state: MockState) -> None:
         self.s = state
 
-    def handle(  # noqa: PLR0911
+    def handle(  # noqa: PLR0911, PLR0912
         self, method: str, path: str, query: dict[str, list[str]], body: Any
     ) -> tuple[int, Any]:
         s = self.s
@@ -147,6 +149,8 @@ class Api:
             items = list(s.knowledge.values())
             chunk = items[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
             return 200, {"items": [kb.to_api() for kb in chunk], "total": len(items)}
+        if path.startswith("/api/v1/models/"):
+            return 200, self._models(method, path, query, body)
         if (method, path) == ("POST", "/api/v1/knowledge/create"):
             kb = Knowledge(
                 id=s.new_id("kb"),
@@ -171,6 +175,43 @@ class Api:
             if target is None:
                 raise ApiError(404, "Sammlung nicht gefunden")
             return 200, self._knowledge(method, m.group(2) or "", target, body)
+        raise ApiError(404, f"Nicht nachgebildet: {method} {path}")
+
+    def _models(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> Any:
+        models = self.s.models
+        if (method, path) == ("GET", "/api/v1/models/model"):
+            model_id = query.get("id", [""])[0]
+            if model_id not in models:
+                raise ApiError(404, "Not found")
+            return models[model_id]
+        if (method, path) == ("POST", "/api/v1/models/create"):
+            if body["id"] in models:
+                raise ApiError(401, "Model ID taken")
+            models[body["id"]] = {
+                "id": body["id"],
+                "base_model_id": body.get("base_model_id"),
+                "name": body["name"],
+                "meta": body.get("meta") or {},
+                "params": body.get("params") or {},
+                "access_grants": list(body.get("access_grants") or []),
+                "is_active": True,
+            }
+            return models[body["id"]]
+        model = models.get((body or {}).get("id", ""))
+        if model is None:
+            raise ApiError(401, "Not found")
+        if path == "/api/v1/models/model/update":
+            meta = dict(body.get("meta") or {})
+            if "profile_image_url" not in meta and "profile_image_url" in model["meta"]:
+                meta["profile_image_url"] = model["meta"]["profile_image_url"]
+            model.update(name=body["name"], meta=meta, params=body.get("params") or {})
+            return model
+        if path == "/api/v1/models/model/access/update":
+            model["access_grants"] = list(body.get("access_grants") or [])
+            return model
+        if path == "/api/v1/models/model/delete":
+            del models[model["id"]]
+            return True
         raise ApiError(404, f"Nicht nachgebildet: {method} {path}")
 
     def _knowledge(self, method: str, sub: str, kb: Knowledge, body: Any) -> Any:  # noqa: PLR0911

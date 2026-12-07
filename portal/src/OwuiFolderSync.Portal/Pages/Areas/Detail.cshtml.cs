@@ -196,6 +196,10 @@ public sealed class DetailModel(
     public string? CollectionLink(CollectionInfo c) =>
         OpenWebUiUrl is null || c.KbId is null ? null : $"{OpenWebUiUrl}/workspace/knowledge/{c.KbId}";
 
+    /// <summary>Chat mit dem Modell der Sammlung (aus der Modellvorlage).</summary>
+    public string? ModelLink(CollectionInfo c) =>
+        OpenWebUiUrl is null || c.ModelId is null ? null : $"{OpenWebUiUrl}/?models={Uri.EscapeDataString(c.ModelId)}";
+
     public CollectionInfo? CollectionFor(string subfolder) =>
         Collections.FirstOrDefault(c => string.Equals(c.Subfolder, subfolder, StringComparison.OrdinalIgnoreCase));
 }

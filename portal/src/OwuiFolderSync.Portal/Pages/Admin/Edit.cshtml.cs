@@ -29,6 +29,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         public string? HookBefore { get; set; }
         public string? HookAfter { get; set; }
         public int? HookTimeout { get; set; }
+        public string? ModelTemplate { get; set; }
         public bool Enabled { get; set; } = true;
         public bool ConfirmMove { get; set; }
     }
@@ -78,6 +79,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
             HookBefore = a.HookBefore,
             HookAfter = a.HookAfter,
             HookTimeout = a.HookTimeout,
+            ModelTemplate = a.ModelTemplate,
             Enabled = a.Enabled,
         };
         return Page();
@@ -203,6 +205,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
             HookBefore = f.HookBefore,
             HookAfter = f.HookAfter,
             HookTimeout = f.HookTimeout,
+            ModelTemplate = string.IsNullOrWhiteSpace(f.ModelTemplate) ? null : f.ModelTemplate.Trim(),
             Enabled = f.Enabled,
         };
         if (!string.IsNullOrWhiteSpace(f.MaxFileSize))

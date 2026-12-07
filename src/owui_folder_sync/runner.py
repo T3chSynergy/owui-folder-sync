@@ -19,9 +19,11 @@ from owui_folder_sync.config import Config, Mode, Source, merge_sources
 from owui_folder_sync.discovery import Discovery, Target, discover
 from owui_folder_sync.exitcodes import ExitCode
 from owui_folder_sync.hooks import run_hook
+from owui_folder_sync.models import sync_models
 from owui_folder_sync.owui import OpenWebUI, OpenWebUIError
 from owui_folder_sync.reconcile import (
     CollectionAction,
+    ModelStep,
     ReconcilePlan,
     apply_plan,
     build_plan,
@@ -67,8 +69,12 @@ class CollectionReport:
     @property
     def has_warnings(self) -> bool:
         o = self.outcome
+        model = self.action.model
         return bool(
-            self.skipped_size or self.action.name_taken or (o and (o.warnings or o.skipped_failed))
+            self.skipped_size
+            or self.action.name_taken
+            or (model and (model.error or model.released))
+            or (o and (o.warnings or o.skipped_failed))
         )
 
 
@@ -250,6 +256,11 @@ class Runner:
                     subfolder=subfolder,
                     name=c.target.name,
                     kb_id=c.action.kb_id,
+                    model_id=(
+                        c.action.model.model_id
+                        if c.action.model and not c.action.model.released
+                        else None
+                    ),
                     status=c.status.value,
                     message=c.message,
                     added=o.added if o else 0,
@@ -415,6 +426,9 @@ class Runner:
                 prepare_oikb(self.state_dir)
                 apply_plan(plan, owui, state, self.today)
                 state.save(state_file)
+            sync_models(plan, owui, state, dry_run=options.dry_run)
+            if not options.dry_run:
+                state.save(state_file)
 
             self._log_plan_notes(plan, discovery, options)
             self._sync_all(plan, oikb, options, report)
@@ -497,6 +511,13 @@ class Runner:
             return rep
         if action.name_taken:
             self._alert(Severity.WARNING, EventId.NAME_TAKEN, name_taken_text(action), name)
+        if action.model and action.model.error:
+            self._alert(
+                Severity.WARNING,
+                EventId.MODEL_PROBLEM,
+                f"Modell {action.model.model_id}: {action.model.error}",
+                name,
+            )
         try:
             s = scan(target.path, target.settings)
         except ScanError as exc:
@@ -682,6 +703,22 @@ def _print_details(c: CollectionReport, plan: ReconcilePlan | None, out: TextIO)
             print(f"    Rechte neu: {', '.join(added)}", file=out)
 
 
+def _print_model(m: ModelStep, dry_run: bool, out: TextIO) -> None:
+    if m.error:
+        print(f"    WARNUNG Modell {m.model_id}: {m.error}", file=out)
+    elif m.released:
+        print(f"    Modell {m.model_id}: keine Vorlage mehr, wird nicht mehr gepflegt", file=out)
+    else:
+        steps = []
+        if m.created:
+            steps.append("wird angelegt" if dry_run else "angelegt")
+        if m.knowledge_added:
+            steps.append("Sammlung als Wissen anhängen" if dry_run else "Sammlung angehängt")
+        if m.grants_changed:
+            steps.append("Rechte angleichen" if dry_run else "Rechte angeglichen")
+        print(f"    Modell {m.model_id}: {', '.join(steps) or 'unverändert'}", file=out)
+
+
 def name_taken_text(a: CollectionAction) -> str:
     return (
         "In Open WebUI gibt es schon eine andere Sammlung mit diesem Namen "
@@ -710,6 +747,8 @@ def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:
     _print_details(c, plan, out)
     if a.name_taken:
         print(f"    WARNUNG: {name_taken_text(a)}", file=out)
+    if a.model:
+        _print_model(a.model, report.dry_run, out)
     if c.status is Status.FAILED:
         print(f"    FEHLER: {c.message}", file=out)
     elif c.status is Status.BLOCKED:

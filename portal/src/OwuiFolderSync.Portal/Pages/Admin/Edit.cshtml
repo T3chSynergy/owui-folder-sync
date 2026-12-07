@@ -56,6 +56,11 @@
     <textarea asp-for="Form.Adopt" rows="3" placeholder="Einzelordner: ID der Sammlung · Unterordner: je Zeile Unterordner=ID"></textarea>
     <p class="small">Die ID steht in der Adresse der Sammlung (…/workspace/knowledge/&lt;ID&gt;). Vor dem ersten Lauf die Vorschau ansehen: Was nur in der Sammlung liegt, wird entfernt.</p>
     @foreach (var e in Model.ErrorsFor("Adopt")) { <p class="field-error">@e</p> }
+
+    <label asp-for="Form.ModelTemplate">Modellvorlage (optional): ID eines Modells in Open WebUI</label>
+    <input asp-for="Form.ModelTemplate" placeholder="z. B. vorlage-fachbereich" />
+    <p class="small">Für jede Sammlung legt der Sync einmalig ein eigenes Modell nach diesem Vorbild an (Grundmodell, Systemprompt, Werkzeuge, Bild …), mit der Sammlung als Wissen und denselben Lesegruppen. Im Systemprompt und in der Beschreibung werden <code>{name}</code>, <code>{description}</code> und <code>{subfolder}</code> ersetzt. Danach pflegt der Sync nur noch Wissen und Rechte; alles andere darf in Open WebUI angepasst werden. Die ID steht in der Adresse des Modells (…/workspace/models/edit?id=&lt;ID&gt;).</p>
+    @foreach (var e in Model.ErrorsFor("ModelTemplate")) { <p class="field-error">@e</p> }
 </section>
 
 <section>

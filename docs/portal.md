@@ -72,6 +72,11 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
   Einträgen aus `config.yaml`. Ein ungültiger Bereich (z. B. nach einer
   Änderung an `config.yaml`) wird vom Sync übersprungen (Ereignis 2007); in
   diesem Lauf werden dann keine Sammlungen als verwaist markiert.
+- **Modellvorlage** (nur Admins, optional): ID eines Modells in Open WebUI.
+  Der Sync legt dann je Sammlung des Bereichs einmalig ein eigenes Modell nach
+  diesem Vorbild an, mit der Sammlung als Wissen und denselben Lesegruppen; die
+  Bereichsseite verlinkt es („Modell“). Danach pflegt der Sync nur Wissen und
+  Rechte. Details in [architecture.md](architecture.md#ein-modell-je-sammlung-model_template).
 - **Ordner oder Modus ändern** (nur Admins): Die Sammlungen gehören dann zu
   anderen Ordnern. Beim nächsten Lauf entstehen neue Sammlungen (alles wird neu
   hochgeladen und indexiert), die bisherigen werden verwaist. Das Portal zeigt
@@ -209,7 +214,7 @@ tägliche Aufgabe.
 
 SQLite-Datei im Datenordner (`C:\ProgramData\owui-folder-sync\portal.db`), im
 WAL-Modus, damit Portal und Sync gleichzeitig darauf zugreifen können. Das
-Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 2, in
+Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 3, in
 `PRAGMA user_version`). Wer was schreibt:
 
 | Tabelle | Schreibt |

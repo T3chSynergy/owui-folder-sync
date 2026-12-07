@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from owui_folder_sync.config import Source, _format_errors
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = files("owui_folder_sync").joinpath("portal_schema.sql").read_text(encoding="utf-8")
 
@@ -102,6 +102,8 @@ def init_db(path: str | Path) -> int:
             )
         if version == 1:
             _migrate_1_to_2(conn)
+        if 0 < version < 3:
+            _migrate_to_3(conn)
         conn.executescript(_SCHEMA)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return SCHEMA_VERSION
@@ -140,6 +142,14 @@ def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _migrate_to_3(conn: sqlite3.Connection) -> None:
+    """Version 3: Modellvorlage je Bereich, Modell-ID je Sammlung."""
+    for table, column in (("areas", "model_template"), ("collections", "model_id")):
+        columns = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+
+
 # --------------------------------------------------------------------------- #
 # Bereiche
 # --------------------------------------------------------------------------- #
@@ -163,6 +173,7 @@ def _area_data(row: sqlite3.Row) -> dict[str, Any]:
         "include": _json(row["include"]),
         "ignore": _json(row["ignore"]),
         "adopt": _json(row["adopt"]),
+        "model_template": row["model_template"] or None,
         "max_file_size": row["max_file_size"],
         "max_delete_ratio": row["max_delete_ratio"],
         "delete_guard_min_files": row["delete_guard_min_files"],
@@ -320,6 +331,7 @@ class CollectionResult:
     modified: int
     deleted: int
     unchanged: int
+    model_id: str | None = None
 
 
 def start_run(conn: sqlite3.Connection, trigger: str, selection: str | None) -> int:
@@ -362,12 +374,13 @@ def finish_run(  # noqa: PLR0913
             if c.area_id not in existing:
                 continue
             conn.execute(
-                "INSERT INTO collections (path_key, area_id, subfolder, name, kb_id, status, "
-                "message, added, modified, deleted, unchanged, last_run_id, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO collections (path_key, area_id, subfolder, name, kb_id, model_id, "
+                "status, message, added, modified, deleted, unchanged, last_run_id, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (path_key) DO UPDATE SET area_id = excluded.area_id, "
                 "subfolder = excluded.subfolder, name = excluded.name, "
-                "kb_id = COALESCE(excluded.kb_id, collections.kb_id), status = excluded.status, "
+                "kb_id = COALESCE(excluded.kb_id, collections.kb_id), "
+                "model_id = excluded.model_id, status = excluded.status, "
                 "message = excluded.message, added = excluded.added, "
                 "modified = excluded.modified, deleted = excluded.deleted, "
                 "unchanged = excluded.unchanged, last_run_id = excluded.last_run_id, "
@@ -378,6 +391,7 @@ def finish_run(  # noqa: PLR0913
                     c.subfolder,
                     c.name,
                     c.kb_id,
+                    c.model_id,
                     c.status,
                     c.message,
                     c.added,
