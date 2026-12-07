@@ -410,6 +410,34 @@ function Invoke-OwuiTaskAndWait {
     }
 }
 
+function Invoke-OwuiNative {
+    <#
+    .SYNOPSIS
+        Startet ein externes Programm und bricht nur bei Exit-Code ungleich 0 ab.
+    .DESCRIPTION
+        Programme wie uv schreiben Fortschritt nach stderr. Je nach Host (ISE,
+        VS Code, Remoting) macht PowerShell 5.1 daraus unter
+        ErrorActionPreference=Stop einen Abbruch (NativeCommandError), obwohl
+        alles klappt. Hier wird stderr als normale Ausgabe angezeigt und
+        ausschließlich der Exit-Code geprüft.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [string[]]$ArgumentList = @(),
+        [Parameter(Mandatory)][string]$Description
+    )
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $FilePath @ArgumentList 2>&1 | ForEach-Object { Write-Host "    $_" }
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $saved
+    }
+    if ($code -ne 0) { throw "$Description ist fehlgeschlagen (Exit-Code $code)." }
+}
+
 function Get-OwuiPowerShellExe {
     <#
     .SYNOPSIS
@@ -424,4 +452,4 @@ function Get-OwuiPowerShellExe {
 Export-ModuleMember -Function Get-OwuiDefault, Write-OwuiStep, Write-OwuiInfo, Write-OwuiOk,
     Assert-OwuiAdministrator, Resolve-OwuiGmsa, Resolve-OwuiPasswordAccount, Resolve-OwuiAccount, Set-OwuiAcl,
     Grant-OwuiBatchLogonRight, Test-OwuiBatchLogonRight, Register-OwuiTask, Invoke-OwuiTaskAndWait,
-    Get-OwuiPowerShellExe
+    Invoke-OwuiNative, Get-OwuiPowerShellExe

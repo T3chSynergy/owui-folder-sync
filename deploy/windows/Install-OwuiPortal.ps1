@@ -248,8 +248,8 @@ else {
     Write-OwuiOk "$configFile enthält den Abschnitt 'portal'."
 }
 $env:PYTHONUTF8 = '1'
-& $toolExe --config $configFile portal init-db
-if ($LASTEXITCODE -ne 0) { throw "owui-folder-sync portal init-db ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+Invoke-OwuiNative -FilePath $toolExe -Description 'owui-folder-sync portal init-db' `
+    -ArgumentList @('--config', $configFile, 'portal', 'init-db')
 # Die Datei erbt die Rechte des Datenordners (Dienstkonto: Ändern). SQLite legt
 # daneben -wal und -shm an; dafür braucht das Konto Schreibrechte im Ordner.
 
@@ -331,8 +331,7 @@ elseif ($runTask) {
     $ensure = @('--config', $configFile, 'portal', 'ensure-schedule', '--time', $at)
     # War die Aufgabe aus (vor der Abnahme), bleibt auch der Zeitplan aus.
     if ($runTask.State -eq 'Disabled') { $ensure += '--disabled' }
-    & $toolExe @ensure
-    if ($LASTEXITCODE -ne 0) { throw "owui-folder-sync portal ensure-schedule ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+    Invoke-OwuiNative -FilePath $toolExe -ArgumentList $ensure -Description 'owui-folder-sync portal ensure-schedule'
     if ($runTask.State -ne 'Disabled') {
         Disable-ScheduledTask -InputObject $runTask | Out-Null
         Write-OwuiOk "$($defaults.TaskPath)$($defaults.RunTaskName): ausgeschaltet, den täglichen Lauf startet jetzt das Portal."

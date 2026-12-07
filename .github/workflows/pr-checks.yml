@@ -314,9 +314,10 @@ jobs:
           & ./deploy/windows/Register-OwuiSyncTasks.ps1 -InstallDir $installDir -DataDir $env:DATA_DIR `
             -ServiceAccount $account -Credential $cred
 
-          # Erneut ausgefuehrt: uv bleibt, Programm wird aktualisiert (idempotent)
+          # Erneut ausgefuehrt: uv bleibt, Programm wird aktualisiert (idempotent).
+          # 2>&1 macht stderr von uv zu Fehlerobjekten wie in ISE/VS Code; das darf nicht abbrechen.
           & ./deploy/windows/Install-OwuiUv.ps1 -InstallDir $installDir
-          & ./deploy/windows/Install-OwuiProgram.ps1 -InstallDir $installDir
+          & ./deploy/windows/Install-OwuiProgram.ps1 -InstallDir $installDir 2>&1 | Out-Host
 
           # Ergebnis prüfen: Aufgaben laufen unter dem Dienstkonto, tägliche Aufgabe noch aus
           foreach ($name in 'Synchronisation', 'Probelauf') {
