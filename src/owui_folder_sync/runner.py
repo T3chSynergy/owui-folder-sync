@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -32,6 +33,7 @@ from owui_folder_sync.reconcile import (
 from owui_folder_sync.state import Entry, State
 from owui_folder_sync.sync import (
     Preview,
+    Scan,
     ScanError,
     SyncOutcome,
     check_delete_guard,
@@ -39,18 +41,24 @@ from owui_folder_sync.sync import (
     prepare_oikb,
     preview,
     scan,
+    sync_cancelled_error,
 )
 
 log = logging.getLogger("owui_folder_sync.runner")
 
 STATE_FILE = "state.json"
 LOCK_FILE = "owui-folder-sync.lock"
+CANCEL_CHECK_SECONDS = 5.0
+"""So oft wird beim Hochladen höchstens in portal.db nachgesehen, ob abgebrochen wurde."""
+PROGRESS_SECONDS = 60.0
+"""So oft wird höchstens ein Stand in portal.db geschrieben."""
 
 
 class Status(StrEnum):
     OK = "ok"
     BLOCKED = "blocked"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 @dataclass
@@ -123,6 +131,58 @@ class Options:
         return self.source is not None or self.entry is not None
 
 
+class RunControl:
+    """Abbrechen und Fortschritt für einen Lauf aus dem Portal.
+
+    oikb fragt sehr oft (vor jeder Datei, mehrfach), ob abgebrochen werden soll.
+    ``cancel`` wird deshalb höchstens alle ``cancel_every`` Sekunden wirklich
+    gefragt (Datenbankabfrage), ein ``True`` bleibt bestehen. Der Fortschritt geht
+    beim ersten Mal sofort und danach höchstens alle ``progress_every`` Sekunden an
+    ``progress`` (ein grober Stand reicht, spart Schreibzugriffe auf portal.db).
+    """
+
+    def __init__(
+        self,
+        cancel: Callable[[], bool] | None = None,
+        progress: Callable[[str], None] | None = None,
+        *,
+        cancel_every: float | None = None,
+        progress_every: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._cancel = cancel
+        self._progress = progress
+        self._cancel_every = CANCEL_CHECK_SECONDS if cancel_every is None else cancel_every
+        self._progress_every = PROGRESS_SECONDS if progress_every is None else progress_every
+        self._clock = clock
+        self._cancelled = False
+        self._cancel_checked: float | None = None
+        self._progress_written: float | None = None
+
+    def cancelled(self, *, now: bool = False) -> bool:
+        """Abbrechen angefordert? ``now=True`` fragt ohne Wartezeit (zwischen Sammlungen)."""
+        if self._cancelled or self._cancel is None:
+            return self._cancelled
+        t = self._clock()
+        if now or self._cancel_checked is None or t - self._cancel_checked >= self._cancel_every:
+            self._cancel_checked = t
+            self._cancelled = bool(self._cancel())
+        return self._cancelled
+
+    def report(self, text: str) -> None:
+        """Stand melden, wenn seit der letzten Meldung genug Zeit vergangen ist."""
+        if self._progress is None:
+            return
+        t = self._clock()
+        if self._progress_written is not None and t - self._progress_written < self._progress_every:
+            return
+        self._progress_written = t
+        try:
+            self._progress(text)
+        except Exception:  # der Fortschritt darf den Lauf nie stören
+            log.debug("Fortschritt nicht gespeichert", exc_info=True)
+
+
 class Runner:
     def __init__(
         self,
@@ -138,7 +198,9 @@ class Runner:
         self.today = (today or date.today()).isoformat()
         self.transport = transport
         self.state_dir = runtime.state_dir(config)
-        self._cancel: Callable[[], bool] | None = None
+        self._control = RunControl()
+        self._uploaded = 0
+        self._to_upload = 0
 
     def _alert(
         self, severity: Severity, event: EventId, message: str, collection: str | None = None
@@ -153,14 +215,17 @@ class Runner:
         *,
         hold_lock: bool = True,
         cancel: Callable[[], bool] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> Report:
         """Lauf ausführen. ``hold_lock=False``, wenn der Aufrufer die Sperre schon hält.
 
-        ``cancel`` wird vor jeder Sammlung gefragt; liefert es ``True``, endet der
-        Lauf sauber nach der aktuellen Sammlung (Abbrechen im Portal).
+        ``cancel`` wird vor jeder Sammlung und (über oikb) vor jeder Datei gefragt;
+        liefert es ``True``, endet der Lauf nach der Datei, die gerade hochgeladen
+        wird (Abbrechen im Portal). Was fehlt, holt der nächste Lauf nach.
+        ``progress`` bekommt etwa einmal pro Minute einen kurzen Stand als Text.
         """
         report = Report(dry_run=options.dry_run)
-        self._cancel = cancel
+        self._control = RunControl(cancel, progress)
         run_id = self._start_history(options)
         try:
             if options.dry_run or not hold_lock:
@@ -468,12 +533,19 @@ class Runner:
     def _sync_all(
         self, plan: ReconcilePlan, oikb: OikbClient, options: Options, report: Report
     ) -> None:
-        for action in plan.collections:
-            if self._cancel is not None and self._cancel():
+        total = len(plan.collections)
+        for i, action in enumerate(plan.collections, 1):
+            if self._control.cancelled(now=True):
                 report.cancelled = True
                 log.warning("Lauf abgebrochen (im Portal angefordert)")
                 return
-            report.collections.append(self._sync_one(action, oikb, options))
+            self._control.report(f"Sammlung {i} von {total}: {action.target.name}")
+            rep = self._sync_one(action, oikb, options, f"Sammlung {i} von {total}")
+            report.collections.append(rep)
+            if rep.status is Status.CANCELLED:
+                report.cancelled = True
+                log.warning("Lauf abgebrochen (im Portal angefordert)")
+                return
 
     def _log_plan_notes(self, plan: ReconcilePlan, discovery: Discovery, options: Options) -> None:
         for name in plan.groups.to_create:
@@ -499,7 +571,7 @@ class Runner:
             )
 
     def _sync_one(
-        self, action: CollectionAction, oikb: OikbClient, options: Options
+        self, action: CollectionAction, oikb: OikbClient, options: Options, step: str = ""
     ) -> CollectionReport:
         target = action.target
         rep = CollectionReport(target, action)
@@ -554,13 +626,30 @@ class Runner:
             if options.dry_run:
                 return rep
             assert action.kb_id is not None  # noqa: S101 - apply_plan hat angelegt
-            rep.outcome = execute(oikb, s, action.kb_id)
+            label = f"{step}: {name}" if step else name
+            rep.outcome = self._execute(oikb, s, action.kb_id, rep.preview, label)
         except Exception as exc:  # eine Sammlung darf die anderen nie stoppen
-            log.debug("Sync fehlgeschlagen", exc_info=True, extra={"collection": name})
-            rep.status, rep.message = Status.FAILED, f"Sync fehlgeschlagen: {exc}"
-            self._alert(Severity.ERROR, EventId.COLLECTION_FAILED, rep.message, name)
+            self._sync_failed(rep, exc)
             return rep
-        o = rep.outcome
+        self._log_outcome(rep, rep.outcome)
+        return rep
+
+    def _sync_failed(self, rep: CollectionReport, exc: Exception) -> None:
+        name = rep.target.name
+        if isinstance(exc, sync_cancelled_error()):
+            rep.status = Status.CANCELLED
+            rep.message = (
+                f"abgebrochen (im Portal) nach {self._uploaded} von {self._to_upload} "
+                "hochzuladenden Datei(en); der Rest folgt beim nächsten Lauf"
+            )
+            log.warning(rep.message, extra={"collection": name})
+            return
+        log.debug("Sync fehlgeschlagen", exc_info=True, extra={"collection": name})
+        rep.status, rep.message = Status.FAILED, f"Sync fehlgeschlagen: {exc}"
+        self._alert(Severity.ERROR, EventId.COLLECTION_FAILED, rep.message, name)
+
+    def _log_outcome(self, rep: CollectionReport, o: SyncOutcome) -> None:
+        name = rep.target.name
         log.info(
             "Sync: %d neu, %d geändert, %d gelöscht, %d unverändert",
             o.added,
@@ -582,7 +671,21 @@ class Runner:
                 o.skipped_failed,
                 extra={"collection": name},
             )
-        return rep
+
+    def _execute(
+        self, oikb: OikbClient, s: Scan, kb_id: str, p: Preview, prefix: str
+    ) -> SyncOutcome:
+        """oikb ausführen, dabei Uploads zählen und Abbrechen weiterreichen."""
+        self._uploaded = 0
+        self._to_upload = p.added + p.modified
+
+        def uploaded() -> None:
+            self._uploaded += 1
+            self._control.report(
+                f"{prefix}, {self._uploaded} von {self._to_upload} Datei(en) hochgeladen"
+            )
+
+        return execute(oikb, s, kb_id, cancel=self._control.cancelled, on_upload=uploaded)
 
     # ------------------------------------------------------------------ #
 
@@ -753,6 +856,8 @@ def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:
         print(f"    FEHLER: {c.message}", file=out)
     elif c.status is Status.BLOCKED:
         print(f"    GESPERRT (Löschschutz): {c.message}", file=out)
+    elif c.status is Status.CANCELLED:
+        print(f"    ABGEBROCHEN: {c.message}", file=out)
     if c.outcome:
         o = c.outcome
         print(

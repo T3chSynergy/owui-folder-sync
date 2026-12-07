@@ -195,6 +195,13 @@ class SyncOutcome:
     warnings: list[str] = field(default_factory=list)
 
 
+def sync_cancelled_error() -> type[Exception]:
+    """Ausnahme, mit der oikb einen abgebrochenen Sync beendet."""
+    from oikb.sync import SyncCancelled  # noqa: PLC0415 - erst nach OIKB_CONFIG_DIR laden
+
+    return SyncCancelled  # type: ignore[no-any-return]
+
+
 def _oikb_run_sync() -> Callable[..., Any]:
     from oikb.sync import run_sync  # noqa: PLC0415 - erst nach OIKB_CONFIG_DIR laden
 
@@ -213,15 +220,41 @@ def prepare_oikb(state_dir: Path) -> None:
         os.environ[OIKB_CONFIG_ENV] = str(oikb_dir.resolve())
 
 
-def execute(client: OikbClient, s: Scan, kb_id: str) -> SyncOutcome:
-    """Den eigentlichen Sync mit oikb ausführen."""
+def execute(
+    client: OikbClient,
+    s: Scan,
+    kb_id: str,
+    *,
+    cancel: Callable[[], bool] | None = None,
+    on_upload: Callable[[], None] | None = None,
+) -> SyncOutcome:
+    """Den eigentlichen Sync mit oikb ausführen.
+
+    ``cancel`` fragt oikb vor jeder Datei; liefert es ``True``, endet der Sync mit
+    ``oikb.sync.SyncCancelled``. ``on_upload`` wird nach jeder hochgeladenen Datei
+    aufgerufen (Fortschritt), da oikb im Modus ``quiet`` selbst nichts meldet.
+    """
     run_sync = _oikb_run_sync()
-    result = run_sync(
-        client=client,
-        connector=PrescannedConnector(s.connector, s.manifest),
-        kb_id=kb_id,
-        quiet=True,
-    )
+    if on_upload is not None:
+        upload = client.upload_file
+
+        def counted_upload(*args: Any, **kwargs: Any) -> Any:
+            resp = upload(*args, **kwargs)
+            on_upload()
+            return resp
+
+        client.upload_file = counted_upload
+    try:
+        result = run_sync(
+            client=client,
+            connector=PrescannedConnector(s.connector, s.manifest),
+            kb_id=kb_id,
+            quiet=True,
+            cancel_requested=cancel,
+        )
+    finally:
+        if on_upload is not None:
+            del client.upload_file
     return SyncOutcome(
         added=result.added,
         modified=result.modified,

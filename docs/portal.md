@@ -144,11 +144,17 @@ Der arbeitet alle wartenden Aufträge nacheinander ab.
   `Portal:CatchUpHours` Stunden (Vorgabe 12) zurückliegt. Ältere Termine
   verfallen. Wird ein Zeitplan geändert, zählen nur Termine danach.
 - **Abbrechen**: Ein wartender Auftrag wird sofort storniert. Ein laufender
-  bekommt den Status „wird abgebrochen“ und endet nach der Wissenssammlung, die
-  er gerade bearbeitet (Status „abgebrochen (im Portal)“, Befehl danach mit
-  `OWUI_SYNC_STATUS=cancelled`). Reagiert er nach `Portal:HardCancelMinutes`
+  bekommt den Status „wird abgebrochen“ und endet nach der Datei, die er gerade
+  hochlädt (der Sync sieht höchstens alle 5 Sekunden in `portal.db` nach; Status
+  „abgebrochen (im Portal)“, Befehl danach mit `OWUI_SYNC_STATUS=cancelled`).
+  Was noch fehlt, holt der nächste Lauf nach. Während des Einlesens eines großen
+  Ordners greift der Abbruch erst, wenn das Einlesen fertig ist. Reagiert er nach `Portal:HardCancelMinutes`
   Minuten (Vorgabe 10) noch nicht, beendet das Portal den Prozess hart. Ein
   abgebrochener Lauf markiert nichts als verwaist.
+- **Stand**: Ein laufender Auftrag zeigt in der Warteschlange und beim Bereich
+  einen groben Stand, z. B. „Sammlung 2 von 5: Vertrieb, 120 von 800 Datei(en)
+  hochgeladen“. Er wird höchstens einmal pro Minute aktualisiert (Seite neu
+  laden). Nach dem Ende steht dort wieder das Ergebnis.
 - **Abgestürzter Sync**: Ist der Prozess eines laufenden Auftrags verschwunden,
   markiert die Zeitsteuerung den Auftrag als „abgebrochen“ und hängt die
   letzten Zeilen seiner Ausgabe an die Meldung.

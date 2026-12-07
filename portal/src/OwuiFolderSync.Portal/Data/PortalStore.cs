@@ -296,7 +296,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
 
     /// <summary>
     /// Abbruch anfordern: Wartende Aufträge werden sofort storniert, laufende bekommen den
-    /// Status "cancelling" und hören nach der aktuellen Sammlung auf. Null = erledigt, sonst Grund.
+    /// Status "cancelling" und hören nach der aktuellen Datei auf. Null = erledigt, sonst Grund.
     /// </summary>
     public string? RequestCancel(long jobId, string user)
     {

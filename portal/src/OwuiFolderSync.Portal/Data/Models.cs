@@ -91,6 +91,7 @@ public static class RunStatuses
         "failed" => "fehlgeschlagen",
         "blocked" => "gesperrt (Löschschutz)",
         "orphaned" => "verwaist",
+        "cancelled" => "abgebrochen (im Portal)",
         null => "noch nicht gelaufen",
         _ => status,
     };
