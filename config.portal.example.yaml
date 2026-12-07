@@ -1,0 +1,32 @@
+# Konfiguration für owui-folder-sync mit Self-Service-Portal. Keine Geheimnisse eintragen!
+# Die Bereiche (welche Ordner in welche Sammlung) pflegt ihr im Portal, nicht hier.
+# Ohne Portal: config.example.yaml (Einträge unter "sources").
+# Prüfen mit: owui-folder-sync --config config.yaml validate
+# Aufbau und Regeln: docs/architecture.md und docs/portal.md.
+
+openwebui:
+  # Adresse von Open WebUI (anpassen)
+  url: https://openwebui.example.local
+  # API-Key des Admin-Dienstkontos, mit DPAPI verschlüsselt (Set-OwuiApiKey.ps1)
+  api_key_file: C:\ProgramData\owui-folder-sync\api-key.dpapi
+  # Lesegruppen, die es in Open WebUI noch nicht gibt, mit exakt diesem Namen
+  # anlegen. OIDC-Anmeldungen ordnen die Benutzer dann automatisch zu.
+  create_missing_groups: true
+
+# Bereiche aus dem Portal. Die Datei legt Install-OwuiPortal.ps1 an.
+portal:
+  database: C:\ProgramData\owui-folder-sync\portal.db
+
+# Vorgaben für alle Bereiche; im Portal lassen sie sich je Bereich anpassen.
+defaults:
+  # Positivliste der Dateitypen (ohne Groß-/Kleinschreibung). Weglassen = alle.
+  include: ["*.pdf", "*.docx", "*.xlsx", "*.pptx", "*.txt", "*.md"]
+  # Ausschlussliste für Ordner- und Dateinamen (* und ? erlaubt).
+  # ignore: ["_Archiv", "Entwurf*", "*.tmp"]
+  max_file_size: 1gb
+  max_delete_ratio: 0.3       # mehr als 30 % Löschungen → Sammlung nicht anfassen
+  delete_guard_min_files: 5   # … sofern mindestens 5 Dateien gelöscht würden
+
+# Keine Einträge: Alles kommt aus dem Portal. Einträge hier sieht das Portal
+# nicht, und ihre Ordner kann dort niemand mehr als Bereich anlegen.
+sources: []

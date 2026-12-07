@@ -311,6 +311,12 @@ jobs:
           & ./deploy/windows/Install-OwuiProgram.ps1 -InstallDir $installDir
           & ./deploy/windows/Initialize-OwuiDataDir.ps1 -InstallDir $installDir -DataDir $env:DATA_DIR `
             -ServiceAccount $account
+          # Vorlage mit Portal: keine Eintraege, Pfade im Datenordner
+          $cfg = Get-Content "$env:DATA_DIR\config.yaml" -Raw
+          $db = [regex]::Escape("$env:DATA_DIR\portal.db")
+          if ($cfg -notmatch 'sources: \[\]' -or $cfg -notmatch "database: $db") {
+            throw "config.yaml nicht aus der Portal-Vorlage: $cfg"
+          }
           & ./deploy/windows/Register-OwuiSyncTasks.ps1 -InstallDir $installDir -DataDir $env:DATA_DIR `
             -ServiceAccount $account -Credential $cred
 

@@ -54,6 +54,12 @@ def test_example_config_in_repo_is_valid() -> None:
     assert config.sources[0].path == r"\\fs01\Vertrieb\Handbuch"
 
 
+def test_portal_example_config_in_repo_is_valid() -> None:
+    config = load_config(REPO_ROOT / "config.portal.example.yaml")
+    assert config.sources == []
+    assert config.portal is not None
+
+
 def test_defaults_section_is_optional(valid_data: dict[str, Any]) -> None:
     del valid_data["defaults"]
     config = parse_config(valid_data)

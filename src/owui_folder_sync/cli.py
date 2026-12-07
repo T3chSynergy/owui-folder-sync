@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
 
+import truststore
+
 from owui_folder_sync import __version__, portal, runtime
 from owui_folder_sync.alerts import default_alerter
 from owui_folder_sync.config import Config, ConfigError, Mode, load_config, merge_sources
@@ -156,6 +158,10 @@ def _human_size(n: int) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
+    # HTTPS-Zertifikate gegen den Zertifikatspeicher des Systems prüfen (unter Windows
+    # also auch gegen eine interne CA, die per GPO verteilt ist), nicht nur gegen
+    # die mitgelieferte Liste öffentlicher CAs. Gilt auch für die Bibliothek oikb.
+    truststore.inject_into_ssl()
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -206,6 +212,16 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
 def _validate(config: Config) -> int:
     areas = 0
     errors: list[str] = []
+    if config.portal is not None and not Path(config.portal.database).is_file():
+        # Vor der Installation des Portals: Grundkonfiguration prüfen, Bereiche noch nicht.
+        _print_summary(config, sys.stdout, 0)
+        print(
+            f"Hinweis: Die Portal-Datenbank {config.portal.database} gibt es noch nicht; "
+            "Install-OwuiPortal.ps1 bzw. 'portal init-db' legt sie an. "
+            "Bereiche wurden nicht geprüft.",
+            file=sys.stderr,
+        )
+        return ExitCode.WARNINGS
     if config.portal is not None:
         try:
             with portal.connect(config.portal.database) as conn:

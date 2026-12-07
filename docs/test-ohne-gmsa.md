@@ -29,7 +29,7 @@ Im Beispiel heißen die Dinge so (bitte durch eure Namen ersetzen):
 | Gruppe der Portal-Admins | `FIRMA\OWUI-Sync-Admins` |
 | Test-Server (IIS mit HTTPS-Site und Zertifikat) | `owui-test.firma.local`, Site `Default Web Site` |
 | Adresse des Portals | `https://owui-test.firma.local/owui-sync/` |
-| Test-Ordner | `\\fs01\Test\Handbuch`, `\\fs01\Test\Technik` |
+| Test-Ordner | `\\fs01\Test\Technik` |
 
 ## Voraussetzungen auf dem Test-Server
 
@@ -134,25 +134,27 @@ dauert beim ersten Mal ein paar Minuten.
 ```
 
 Legt `$data` und `$data\logs` an. Zugriff haben nur SYSTEM, Administratoren und
-das Dienstkonto (Ändern). Legt `config.yaml` aus der Vorlage an (das Konto darf
-sie nur lesen), registriert die Ereignisquelle „owui-folder-sync“ und gibt dem
+das Dienstkonto (Ändern). Legt `config.yaml` aus der Vorlage für den Betrieb
+mit Portal an (`config.portal.example.yaml`: ohne Einträge unter `sources`, das
+Konto darf sie nur lesen), registriert die Ereignisquelle „owui-folder-sync“ und gibt dem
 Konto lokal „Anmelden als Batchauftrag“ (für das Speichern des API-Keys und
 die Aufgabe „Ueberwachung“). Wird
 dieses Recht per GPO verwaltet, das Konto bzw. die Lesegruppe dort eintragen.
 
 ## 4. Konfiguration
 
-`C:\ProgramData\owui-folder-sync\config.yaml` anpassen: URL der
-**Test-Instanz** von Open WebUI und einen kleinen Test-Ordner unter `sources`
-(im Beispiel `\\fs01\Test\Handbuch`). Solange das Portal noch nicht installiert
-ist, braucht `config.yaml` mindestens einen Eintrag. `\\fs01\Test\Technik` kommt
-in Schritt 7 als Bereich über das Portal dazu und darf deshalb nicht auch in
-`config.yaml` stehen (Ordner dürfen sich nicht überschneiden). Prüfen:
+In `C:\ProgramData\owui-folder-sync\config.yaml` nur die Adresse der
+**Test-Instanz** von Open WebUI eintragen (`openwebui.url`). Ordner kommen
+hier nicht hinein: Welche Ordner in welche Sammlung gehen, legt ihr in
+Schritt 7 im Portal als Bereiche an. Prüfen:
 
 ```powershell
 & 'C:\Program Files\owui-folder-sync\venv\Scripts\owui-folder-sync.exe' `
     --config C:\ProgramData\owui-folder-sync\config.yaml validate
 ```
+
+Bis das Portal installiert ist, meldet `validate` den Hinweis, dass
+`portal.db` noch fehlt (Exit-Code 1). Das ist in Ordnung.
 
 ## 5. API-Key speichern
 
@@ -247,7 +249,7 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 7. **Zeitplan:** Als Admin einen Zeitplan für den Bereich anlegen, zwei Minuten
    in der Zukunft. Zum Termin erscheint ein Auftrag mit Auslöser „Zeitplan“ und
    wird abgearbeitet. Danach einen Zeitplan für den Gesamtlauf zur gewünschten
-   Uhrzeit anlegen; er erfasst auch den Eintrag aus `config.yaml`.
+   Uhrzeit anlegen.
 8. **Recycling:** Einen Gesamtlauf starten und, während er läuft, im
    IIS-Manager den App-Pool recyceln. Der Lauf läuft weiter und endet mit
    „fertig“; das Lebenszeichen unter „Zeitpläne“ ist danach wieder aktuell.
@@ -269,6 +271,7 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 | „API-Key fehlt“ oder „lässt sich nicht entschlüsseln“ | Schritt 5 wiederholen. „Nicht entschlüsseln“ heißt meist: unter einem anderen Konto gespeichert oder Kennwort zurückgesetzt. |
 | „API-Key ungültig oder Dienstkonto ohne Admin-Rolle“ | In Open WebUI mit einem Admin-Konto einen API-Key erzeugen (API-Keys müssen eingeschaltet sein), Schritt 5 wiederholen. |
 | „Open WebUI nicht erreichbar“ | `openwebui.url` in `config.yaml`, Firewall, Proxy und Zertifikat prüfen. |
+| `CERTIFICATE_VERIFY_FAILED` | Das Zertifikat von Open WebUI stammt von einer CA, der der Server nicht vertraut. Der Sync prüft gegen den Zertifikatspeicher von Windows: Die interne Stamm-CA (und ggf. Zwischen-CA) muss beim Computer unter „Vertrauenswürdige Stammzertifizierungsstellen“ bzw. „Zwischenzertifizierungsstellen“ liegen, meist per GPO. |
 | Auftrag bleibt auf „wartet“ | Unter „Zeitpläne“ das Lebenszeichen prüfen. Ist es alt, läuft der App-Pool nicht (Kennwort, Ereignisprotokoll „Anwendung“). Startet der Sync, nimmt den Auftrag aber nicht an (z. B. `config.yaml` fehlerhaft), steht am Auftrag „beim letzten Start nicht übernommen“ mit den letzten Zeilen aus `logs\letzter-queued.txt`. |
 | Zeitplan löst nicht aus | Zeitplan und Bereich eingeschaltet? Zeiten sind Ortszeit des Servers. Ein Termin vor dem Anlegen oder Ändern des Zeitplans wird nicht nachgeholt. |
 | API-Key speichern oder „Ueberwachung“ scheitert mit `0x80070569` | „Anmelden als Batchauftrag“ wird per GPO überschrieben: Konto oder Lesegruppe in der GPO ergänzen. |
