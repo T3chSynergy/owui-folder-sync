@@ -322,8 +322,15 @@ jobs:
 
           # Erneut ausgefuehrt: uv bleibt, Programm wird aktualisiert (idempotent).
           # 2>&1 macht stderr von uv zu Fehlerobjekten wie in ISE/VS Code; das darf nicht abbrechen.
+          # Update mit gleicher Versionsnummer: geaenderter Quellcode muss im venv ankommen.
+          Add-Content -LiteralPath src/owui_folder_sync/__init__.py -Value '# update-check'
           & ./deploy/windows/Install-OwuiUv.ps1 -InstallDir $installDir
           & ./deploy/windows/Install-OwuiProgram.ps1 -InstallDir $installDir 2>&1 | Out-Host
+          git checkout -- src/owui_folder_sync/__init__.py
+          $installed = Join-Path $installDir 'venv\Lib\site-packages\owui_folder_sync\__init__.py'
+          if (-not (Select-String -LiteralPath $installed -Pattern 'update-check' -Quiet)) {
+            throw 'Update hat den neuen Quellcode nicht installiert (uv hat das Paket nicht neu gebaut).'
+          }
 
           # Ergebnis prüfen: Aufgaben laufen unter dem Dienstkonto, tägliche Aufgabe noch aus
           foreach ($name in 'Synchronisation', 'Probelauf') {
