@@ -65,6 +65,7 @@ Fileserver ein neuer Unterordner angelegt wird.
 - Zugangsdaten werden **nicht im Repository** gespeichert (siehe
   [SECURITY.md](SECURITY.md)).
 - Einrichtung, Abnahme-Checkliste und Update: [docs/installation-windows.md](docs/installation-windows.md)
+- Update einer bestehenden Installation (kurz): [docs/update.md](docs/update.md)
   mit den PowerShell-Skripten unter [deploy/windows](deploy/windows).
 
 ## Architektur

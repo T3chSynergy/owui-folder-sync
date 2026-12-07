@@ -290,6 +290,15 @@ def finish_job(
     )
 
 
+def set_job_progress(path: str | Path, job: Job, text: str) -> None:
+    """Groben Stand des laufenden Auftrags fürs Portal speichern (Spalte ``message``)."""
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE jobs SET message = ? WHERE status IN (?, ?) AND area_id IS ?",
+            (text[:2000], JobStatus.RUNNING, JobStatus.CANCELLING, job.area_id),
+        )
+
+
 def cancel_requested(path: str | Path, job: Job) -> bool:
     """Wurde im Portal „Abbrechen“ für diesen Auftrag gedrückt?"""
     try:

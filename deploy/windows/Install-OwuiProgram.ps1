@@ -25,7 +25,7 @@
     Quellstand.
 
 .PARAMETER InstallDir
-    Programmordner, z. B. "C:\Program Files\owui-folder-sync".
+    Programmordner. Vorgabe: "C:\Program Files\owui-folder-sync".
 
 .PARAMETER SourcePath
     Ordner mit dem Quellstand (enthält pyproject.toml und uv.lock).
@@ -36,8 +36,7 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)]
-    [string] $InstallDir,
+    [string] $InstallDir = (Join-Path $env:ProgramFiles 'owui-folder-sync'),
 
     [string] $SourcePath = (Join-Path $PSScriptRoot '..\..')
 )
@@ -108,8 +107,12 @@ try {
         -ArgumentList @('python', 'install', $pyVersion, '--no-bin', '--no-registry')
 
     Write-OwuiStep "Pakete laut uv.lock nach $venvDir"
+    # --reinstall-package: Bei einem Update ändert sich meist nur der Quellcode, nicht die
+    # Versionsnummer; ohne den Schalter hielte uv das Paket für aktuell und behielte den
+    # alten Stand im venv.
     Invoke-OwuiNative -FilePath $uvExe -Description 'uv sync' `
-        -ArgumentList @('sync', '--project', $appDir, '--locked', '--no-dev', '--no-editable', '--python', $pyVersion)
+        -ArgumentList @('sync', '--project', $appDir, '--locked', '--no-dev', '--no-editable',
+            '--reinstall-package', 'owui-folder-sync', '--python', $pyVersion)
 }
 finally {
     foreach ($k in $savedEnv.Keys) {

@@ -45,6 +45,14 @@ public static partial class Patterns
         return Regex.IsMatch(text, sb.ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
     }
 
+    /// <summary>
+    /// Fällt ein Ordner der 1. Ebene unter die Ausschlussliste? Wie is_dir_ignored() in
+    /// config.py: Namensmuster, auch mit „/“ am Ende (nur Ordner), und einteilige Pfadmuster.
+    /// </summary>
+    public static bool IsTopFolderIgnored(string name, IEnumerable<string>? ignore) =>
+        (ignore ?? []).Select(p => p.Replace('\\', '/').TrimEnd('/'))
+            .Any(p => p.Length > 0 && !p.Contains('/') && Matches(name, p));
+
     /// <summary>Stabiler Schlüssel eines Ordners wie source_key() in config.py.</summary>
     public static string PathKey(string path)
     {

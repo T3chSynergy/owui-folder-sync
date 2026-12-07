@@ -53,6 +53,20 @@ public sealed class UnitTests
     }
 
     [Fact]
+    public void Subfolder_on_ignore_list_is_marked()
+    {
+        foreach (var mode in new[] { AreaModes.Folder, AreaModes.Subfolders })
+        {
+            var a = new Area { Mode = mode, Ignore = ["*_flat/", "Alt", "*.tmp", "Handbuch/alt"] };
+            Assert.Equal(SubfolderState.Ignored, SubfolderScanner.StateOf(a, "Vertrieb_flat"));
+            Assert.Equal(SubfolderState.Ignored, SubfolderScanner.StateOf(a, "alt"));
+            Assert.Equal(SubfolderState.On, SubfolderScanner.StateOf(a, "Handbuch"));
+            Assert.Equal(SubfolderState.On, SubfolderScanner.StateOf(a, "Vertrieb"));
+        }
+        Assert.Equal(SubfolderState.On, SubfolderScanner.StateOf(new Area { Ignore = null }, "x_flat"));
+    }
+
+    [Fact]
     public void Missing_folder_is_reported()
     {
         var list = new SubfolderScanner().List(new Area { Path = "/gibt/es/nicht" });

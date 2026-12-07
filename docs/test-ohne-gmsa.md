@@ -247,8 +247,10 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
    jederzeit. Den Abstand ändert
    `.\Install-OwuiPortal.ps1 … -MinMinutesBetweenRuns 2` (0 = keine Sperre).
 6. **Abbrechen:** Unter „Zeitpläne“ „Gesamtlauf jetzt starten“ und gleich
-   danach in der Warteschlange „Abbrechen“. Der Auftrag endet nach der
-   Sammlung, die gerade läuft, mit „abgebrochen (im Portal)“.
+   danach in der Warteschlange „Abbrechen“. Der Auftrag endet nach der Datei,
+   die gerade hochgeladen wird, mit „abgebrochen (im Portal)“. Bei einer großen
+   Sammlung steht in der Warteschlange vorher etwa einmal pro Minute ein Stand
+   („… x von y Datei(en) hochgeladen“). Der nächste Lauf lädt den Rest hoch.
 7. **Zeitplan:** Als Admin einen Zeitplan für den Bereich anlegen, zwei Minuten
    in der Zukunft. Zum Termin erscheint ein Auftrag mit Auslöser „Zeitplan“ und
    wird abgearbeitet. Danach einen Zeitplan für den Gesamtlauf zur gewünschten

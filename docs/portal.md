@@ -63,8 +63,14 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
   dieser Liste.
 - **Ausschlussliste**: Ordner- und Dateinamen mit Platzhaltern (`~$*`,
   `_Archiv`, `*.tmp`); Muster mit `/` gelten als Pfad (`Projekte/alt`).
-  Ausgeschlossene Ordner werden beim Einlesen gar nicht erst betreten. Ohne
-  eigene Liste gilt `defaults.ignore`.
+  Ein `/` am Ende beschränkt ein Muster auf Ordner (`*_flat/` schließt Ordner
+  wie `Vertrieb_flat` aus, aber keine Datei `notiz_flat`). Ausgeschlossene
+  Ordner werden beim Einlesen gar nicht erst betreten. Im Modus „Unterordner“
+  wird ein ausgeschlossener Unterordner der 1. Ebene keine Sammlung; eine schon
+  vorhandene gilt danach als „verwaist“. In der Liste der Unterordner steht so
+  ein Ordner mit „Ausschlussliste“ und lässt sich nicht einschalten. Ohne eigene
+  Liste gilt `defaults.ignore` (die Liste der Unterordner kennt diese Vorgabe
+  nicht und zeigt den Ordner dann als eingeschaltet).
 - **Prüfungen**: Beim Speichern prüft das Portal Name, Pfad, Muster und
   Bearbeiter-Gruppen (gibt es sie in Windows?) und dass sich der Ordner nicht mit
   einem anderen Bereich überschneidet. „Prüfen“ ruft zusätzlich
@@ -144,11 +150,17 @@ Der arbeitet alle wartenden Aufträge nacheinander ab.
   `Portal:CatchUpHours` Stunden (Vorgabe 12) zurückliegt. Ältere Termine
   verfallen. Wird ein Zeitplan geändert, zählen nur Termine danach.
 - **Abbrechen**: Ein wartender Auftrag wird sofort storniert. Ein laufender
-  bekommt den Status „wird abgebrochen“ und endet nach der Wissenssammlung, die
-  er gerade bearbeitet (Status „abgebrochen (im Portal)“, Befehl danach mit
-  `OWUI_SYNC_STATUS=cancelled`). Reagiert er nach `Portal:HardCancelMinutes`
+  bekommt den Status „wird abgebrochen“ und endet nach der Datei, die er gerade
+  hochlädt (der Sync sieht höchstens alle 5 Sekunden in `portal.db` nach; Status
+  „abgebrochen (im Portal)“, Befehl danach mit `OWUI_SYNC_STATUS=cancelled`).
+  Was noch fehlt, holt der nächste Lauf nach. Während des Einlesens eines großen
+  Ordners greift der Abbruch erst, wenn das Einlesen fertig ist. Reagiert er nach `Portal:HardCancelMinutes`
   Minuten (Vorgabe 10) noch nicht, beendet das Portal den Prozess hart. Ein
   abgebrochener Lauf markiert nichts als verwaist.
+- **Stand**: Ein laufender Auftrag zeigt in der Warteschlange und beim Bereich
+  einen groben Stand, z. B. „Sammlung 2 von 5: Vertrieb, 120 von 800 Datei(en)
+  hochgeladen“. Er wird höchstens einmal pro Minute aktualisiert (Seite neu
+  laden). Nach dem Ende steht dort wieder das Ergebnis.
 - **Abgestürzter Sync**: Ist der Prozess eines laufenden Auftrags verschwunden,
   markiert die Zeitsteuerung den Auftrag als „abgebrochen“ und hängt die
   letzten Zeilen seiner Ausgabe an die Meldung.

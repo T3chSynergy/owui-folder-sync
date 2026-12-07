@@ -99,7 +99,7 @@ public sealed class DetailModel(
             .ToList();
         foreach (var name in Shown)
         {
-            if (SubfolderScanner.StateOf(Area, name) == SubfolderState.Excluded)
+            if (SubfolderScanner.StateOf(Area, name) is SubfolderState.Excluded or SubfolderState.Ignored)
             {
                 continue;
             }
@@ -169,7 +169,7 @@ public sealed class DetailModel(
             scheduler.Wake();
             TempData["Message"] = job.Status == JobStatuses.Queued
                 ? "Der wartende Auftrag wurde abgebrochen."
-                : "Abbruch angefordert. Der Lauf endet nach der Wissenssammlung, die gerade bearbeitet wird.";
+                : "Abbruch angefordert. Der Lauf endet nach der Datei, die gerade hochgeladen wird.";
         }
         else
         {

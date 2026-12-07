@@ -42,7 +42,8 @@
                     <td>@Fmt.Time(j.RequestedAt)</td>
                     <td><span class="status j-@j.Status">@JobStatuses.Label(j.Status)</span>
                         @if (j.StartedAt is not null) { <span class="small">seit @Fmt.Time(j.StartedAt)</span> }
-                        @if (j.CancelRequestedBy is not null) { <br /><span class="small">Abbruch von @j.CancelRequestedBy um @Fmt.Time(j.CancelRequestedAt)</span> }</td>
+                        @if (j.CancelRequestedBy is not null) { <br /><span class="small">Abbruch von @j.CancelRequestedBy um @Fmt.Time(j.CancelRequestedAt)</span> }
+                        @if (j.Message is not null && j.Status != JobStatuses.Queued) { <br /><span class="small">Stand: @j.Message</span> }</td>
                     <td>@if (j.Status is JobStatuses.Queued or JobStatuses.Running)
                         {
                             <form method="post" asp-page-handler="Cancel" asp-route-jobId="@j.Id" class="inline"><button type="submit" class="secondary">Abbrechen</button></form>
@@ -51,7 +52,7 @@
             }
             </tbody>
         </table>
-        <p class="small">Ein laufender Auftrag endet nach der Wissenssammlung, die gerade bearbeitet wird. Reagiert er nicht, beendet das Portal den Prozess nach einigen Minuten hart.</p>
+        <p class="small">Der Stand eines laufenden Auftrags wird etwa einmal pro Minute aktualisiert (Seite neu laden). Ein abgebrochener Auftrag endet nach der Datei, die gerade hochgeladen wird; was fehlt, holt der nächste Lauf nach. Reagiert er nicht, beendet das Portal den Prozess nach einigen Minuten hart.</p>
     }
 </section>
 

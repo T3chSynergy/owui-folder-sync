@@ -37,8 +37,8 @@
                     <button type="submit" class="secondary">Abbrechen</button>
                 </form>
             }
-            @if (job.Status == JobStatuses.Cancelling) { <br /><span class="small">Abbruch angefordert von @job.CancelRequestedBy um @Fmt.Time(job.CancelRequestedAt). Der Lauf endet nach der Wissenssammlung, die gerade bearbeitet wird.</span> }
-            @if (job.Message is not null) { <br /><span class="small">@job.Message</span> }</p>
+            @if (job.Status == JobStatuses.Cancelling) { <br /><span class="small">Abbruch angefordert von @job.CancelRequestedBy um @Fmt.Time(job.CancelRequestedAt). Der Lauf endet nach der Datei, die gerade hochgeladen wird; was fehlt, holt der nächste Lauf nach.</span> }
+            @if (job.Message is not null) { <br /><span class="small">@(JobStatuses.IsActive(job.Status) ? "Stand (etwa minütlich): " : "")@job.Message</span> }</p>
     }
     <h3>Zeitpläne</h3>
     @if (Model.Schedules.Count == 0)
@@ -90,6 +90,10 @@
                         {
                             <span title="Vom Admin ausgenommen">–</span>
                         }
+                        else if (s.State == SubfolderState.Ignored)
+                        {
+                            <span title="Steht auf der Ausschlussliste">–</span>
+                        }
                         else
                         {
                             <input type="checkbox" name="Enabled" value="@s.Name" checked="@(s.State == SubfolderState.On)" aria-label="@s.Name einschalten" />
@@ -97,6 +101,7 @@
                     </td>
                     <td>@s.Name
                         @if (s.State == SubfolderState.Excluded) { <span class="badge">vom Admin ausgenommen</span> }
+                        @if (s.State == SubfolderState.Ignored) { <span class="badge">Ausschlussliste</span> }
                         @if (!s.Exists) { <span class="badge">nicht mehr vorhanden</span> }
                     </td>
                     @if (a.IsSubfolders)

@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from owui_folder_sync import cli, portal
+from owui_folder_sync import runner as runner_mod
 from owui_folder_sync.alerts import EventId, RecordingAlerter
 from owui_folder_sync.config import (
     Mode,
@@ -33,7 +34,7 @@ from owui_folder_sync.config import (
 )
 from owui_folder_sync.exitcodes import ExitCode
 from owui_folder_sync.jobqueue import process_queue
-from owui_folder_sync.runner import Runner
+from owui_folder_sync.runner import Options, RunControl, Runner, Status
 from owui_folder_sync.runtime import API_KEY_ENV, RunLock
 from owui_folder_sync.watchdog import check_scheduler
 from tests.windows.mock_openwebui import serve
@@ -185,6 +186,7 @@ def test_areas_sync_history_and_collection_mapping(env: Env, mock_url: str) -> N
     }
     assert "2 Datei(en) über die Ausschlussliste ausgelassen" not in out  # _Archiv nie eingelesen
     assert "1 Datei(en) über die Ausschlussliste ausgelassen" in out
+    assert "1 Ordner nicht eingelesen (Ausschlussliste oder ausgeschaltet): Intern" in out
 
     with env.conn() as conn:
         run = conn.execute("SELECT * FROM runs").fetchone()
@@ -618,6 +620,87 @@ def test_cancel_running_job(env: Env, mock_url: str, tmp_path: Path) -> None:
     assert "Abgebrochen" in run["aborted"]
 
 
+def test_cancel_within_collection(env: Env, mock_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    for i in range(5):
+        env.write(f"A/f{i}.md", f"Datei {i}")
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    config = load_config(env.config)
+    monkeypatch.setattr(runner_mod, "CANCEL_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr(runner_mod, "PROGRESS_SECONDS", 0.0)
+    texts: list[str] = []
+
+    report = Runner(config, RecordingAlerter()).run(
+        Options(dry_run=False, entry="A", trigger="manual"),
+        cancel=lambda: len(texts) >= 3,  # Klick im Portal nach der zweiten Datei
+        progress=texts.append,
+    )
+
+    assert report.cancelled
+    assert report.exit_code == ExitCode.ABORTED
+    assert texts[0] == "Sammlung 1 von 1: A"
+    assert texts[1:] == [
+        "Sammlung 1 von 1: A, 1 von 5 Datei(en) hochgeladen",
+        "Sammlung 1 von 1: A, 2 von 5 Datei(en) hochgeladen",
+    ]
+    assert len(_files(mock_url)["A"]) == 2
+    (c,) = report.collections
+    assert c.status is Status.CANCELLED
+    assert c.message is not None and "nach 2 von 5" in c.message
+    assert report.entries[0].status == "cancelled"
+
+    # Der nächste Lauf holt den Rest nach
+    texts.clear()
+    report = Runner(config, RecordingAlerter()).run(Options(dry_run=False, entry="A"))
+    assert report.exit_code == ExitCode.OK
+    assert len(_files(mock_url)["A"]) == 5
+
+
+def test_run_control_throttles() -> None:
+    t = [0.0]
+    asked: list[float] = []
+    written: list[str] = []
+
+    def cancel() -> bool:
+        asked.append(t[0])
+        return t[0] >= 12
+
+    ctl = RunControl(cancel, written.append, cancel_every=5, progress_every=60, clock=lambda: t[0])
+    for step in range(0, 130):
+        t[0] = float(step)
+        ctl.report(f"Stand {step}")
+        if ctl.cancelled():
+            break
+    assert asked == [0.0, 5.0, 10.0, 15.0]
+    assert written == ["Stand 0"]  # nach 15 s abgebrochen, nur die erste Meldung
+    assert ctl.cancelled(now=True)  # bleibt abgebrochen, ohne erneut zu fragen
+    assert asked == [0.0, 5.0, 10.0, 15.0]
+
+    ctl = RunControl(None, written.append, progress_every=60, clock=lambda: t[0])
+    for step in (0, 30, 59, 60, 100, 121):
+        t[0] = float(step)
+        ctl.report(f"T{step}")
+    assert written[1:] == ["T0", "T60", "T121"]
+    assert not ctl.cancelled(now=True)
+
+
+def test_job_progress_in_portal(env: Env) -> None:
+    a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    env.queue(a)
+    with portal.connect(env.db) as conn:
+        job = portal.claim_next_job(conn)
+    assert job is not None
+    portal.set_job_progress(env.db, job, "Sammlung 1 von 1: A, 3 von 9 Datei(en) hochgeladen")
+    with env.conn() as conn:
+        row = conn.execute("SELECT status, message FROM jobs").fetchone()
+    assert row["status"] == "running"
+    assert row["message"].startswith("Sammlung 1 von 1: A, 3 von 9")
+    with portal.connect(env.db) as conn:
+        portal.finish_job(conn, job, portal.JobStatus.DONE, None, None)
+    portal.set_job_progress(env.db, job, "zu spät")  # fertiger Auftrag bleibt unverändert
+    with env.conn() as conn:
+        assert conn.execute("SELECT message FROM jobs").fetchone()["message"] is None
+
+
 def test_migration_from_schema_1_keeps_jobs(env: Env) -> None:
     a = env.add_area(name="A", path=str(env.share / "A"), mode="folder")
     with env.conn() as conn:
@@ -757,6 +840,17 @@ def test_is_dir_ignored() -> None:
     assert s.is_dir_ignored("x/_archiv")
     assert s.is_dir_ignored("A/B")
     assert not s.is_dir_ignored("x/y")
+
+
+def test_ignore_trailing_slash_only_folders() -> None:
+    s = _settings(ignore=["*_flat/", "Handbuch/alt/"])
+    assert s.is_dir_ignored("Vertrieb_flat")
+    assert s.is_ignored("Vertrieb_flat/a.md")
+    assert s.is_ignored("x/Vertrieb_flat/a.md")
+    assert not s.is_ignored("datei_flat")  # Datei, kein Ordner
+    assert not s.is_ignored("x/datei_flat")
+    assert s.is_ignored("handbuch/alt/x.md")
+    assert s.is_dir_ignored("Handbuch/Alt")
 
 
 def test_config_ignore_and_hooks(valid_data: dict[str, Any]) -> None:

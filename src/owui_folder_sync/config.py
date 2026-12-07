@@ -371,7 +371,8 @@ class SyncSettings(_Strict):
 
         Muster ohne ``/`` gelten für **jeden** Bestandteil des Pfads, also für
         Ordner- und Dateinamen (``_Archiv`` schließt den ganzen Ordner aus,
-        ``*.tmp`` die Dateien). Muster mit ``/`` gelten für den Pfad relativ zum
+        ``*.tmp`` die Dateien). Ein ``/`` am Ende beschränkt ein Muster auf Ordner
+        (``*_flat/``). Muster mit ``/`` gelten für den Pfad relativ zum
         Quellordner, auch für einen Ordner darin (``Handbuch/alt`` schließt alles
         darunter aus). Vergleich ohne Groß-/Kleinschreibung.
         """
@@ -390,11 +391,19 @@ class SyncSettings(_Strict):
         in_subfolder = is_dir or len(parts) > 1
         if in_subfolder and any(parts[0] == d.lower() for d in self.disabled_subfolders):
             return True
-        names = [p for p in self.ignore if "/" not in p.replace("\\", "/")]
-        paths = [p for p in self.ignore if "/" in p.replace("\\", "/")]
+        patterns = [p.replace("\\", "/") for p in self.ignore]
+        names = [p for p in patterns if "/" not in p]
+        # „Name/“ (Schrägstrich am Ende) gilt nur für Ordner, nicht für Dateien
+        dir_names = [
+            p.rstrip("/") for p in patterns if p.endswith("/") and "/" not in p.rstrip("/")
+        ]
+        paths = [p.rstrip("/") for p in patterns if "/" in p.rstrip("/")]
         prefixes = ["/".join(parts[: i + 1]) for i in range(len(parts))]
-        return any(_matches_any(part, names) for part in parts) or any(
-            _matches_any(prefix, paths) for prefix in prefixes
+        dirs = parts if is_dir else parts[:-1]
+        return (
+            any(_matches_any(part, names) for part in parts)
+            or any(_matches_any(d, dir_names) for d in dirs)
+            or any(_matches_any(prefix, paths) for prefix in prefixes)
         )
 
     def is_included(self, relative_path: str) -> bool:

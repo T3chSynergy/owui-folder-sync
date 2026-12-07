@@ -44,9 +44,11 @@ def job_status(report: Report) -> str:
 
 
 def _message(report: Report) -> str | None:
+    msgs = [m for e in report.entries for m in e.messages]
+    if report.cancelled:
+        return "; ".join([report.aborted or "Abgebrochen", *msgs])[:2000]
     if report.aborted:
         return report.aborted
-    msgs = [m for e in report.entries for m in e.messages]
     return "; ".join(msgs)[:2000] or None
 
 
@@ -102,6 +104,7 @@ def process_queue(
                 Options(dry_run=False, entry=name, trigger=job.trigger),
                 hold_lock=False,
                 cancel=functools.partial(portal.cancel_requested, db, job),
+                progress=functools.partial(portal.set_job_progress, db, job),
             )
             with portal.connect(db) as conn:
                 portal.finish_job(conn, job, job_status(report), report.run_id, _message(report))
