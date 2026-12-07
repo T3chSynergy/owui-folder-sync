@@ -15,7 +15,7 @@ Organisation dahinter etwas Internes verrät oder vertraulich ist:
 Das gilt für Code, Doku, Tests, Commit-Nachrichten, PR-Texte und Kommentare.
 Beispiele nutzen Platzhalter (`FIRMA`, `fs01`, `firma.local`,
 `svc-owui-sync`, `gmsa-owuisync`, `OWUI-KB-Vertrieb`). Erlaubt sind der
-Vorname des Maintainers (Mark) und die GitHub-Konten der Mitwirkenden (z. B.
+Vorname des Maintainers und die GitHub-Konten der Mitwirkenden (z. B.
 `masa3418`). Im Zweifel nachfragen statt einchecken.
 
 ## Projekt
@@ -42,7 +42,7 @@ Self-Service-Portal. Einstieg: [README.md](README.md), Konzept:
   `.github/pull_request_template.md` („Was ändert sich?“, „Wie wurde
   getestet?“, Checkliste). Doku im selben PR anpassen, wenn sich Verhalten
   oder Konfiguration ändert.
-- **Mergen nur, wenn Mark es ausdrücklich sagt** und die CI auf dem aktuellen
+- **Mergen nur, wenn der Maintainer es ausdrücklich sagt** und die CI auf dem aktuellen
   Stand grün ist.
 - Eine Änderung am Schema von `portal.db` braucht eine Migration in
   `portal.py`, die höhere `SchemaVersion` auch in `PortalStore.cs` und einen
