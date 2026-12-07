@@ -211,7 +211,8 @@ def _validate(config: Config) -> int:
         _print_summary(config, sys.stdout, 0)
         print(
             f"Hinweis: Die Portal-Datenbank {config.portal.database} gibt es noch nicht; "
-            "Install-OwuiPortal.ps1 bzw. 'portal init-db' legt sie an. Bereiche wurden nicht geprüft.",
+            "Install-OwuiPortal.ps1 bzw. 'portal init-db' legt sie an. "
+            "Bereiche wurden nicht geprüft.",
             file=sys.stderr,
         )
         return ExitCode.WARNINGS
