@@ -4,8 +4,7 @@
     Gemeinsame Hilfsfunktionen für die Installationsskripte von owui-folder-sync.
 
 .DESCRIPTION
-    Wird von Install-OwuiFolderSync.ps1, Set-OwuiApiKey.ps1 und
-    Test-OwuiFolderSync.ps1 geladen. Enthält keine eigenständigen Schritte.
+    Wird von allen Installationsskripten in deploy\windows geladen. Enthält keine eigenständigen Schritte.
 
     Alle Konten werden über SIDs angesprochen, damit die Skripte auch auf
     deutschsprachigen Servern funktionieren ("Administratoren" statt
@@ -157,7 +156,7 @@ function Resolve-OwuiPasswordAccount {
         if ($domain -eq '.') { $domain = $env:COMPUTERNAME }
     }
     if ($sam.EndsWith('$')) {
-        throw "'$name' sieht aus wie ein gMSA. Für ein gMSA bitte -GmsaAccount verwenden."
+        throw "'$name' sieht aus wie ein gMSA. Für ein gMSA bitte -GmsaAccount verwenden bzw. den Namen mit `$ angeben."
     }
     $account = "$domain\$sam"
     try {
@@ -173,6 +172,28 @@ function Resolve-OwuiPasswordAccount {
         Sid            = $sid
         IsGmsa         = $false
         Credential     = $null
+    }
+}
+
+function Resolve-OwuiAccount {
+    <#
+    .SYNOPSIS
+        Löst das Dienstkonto auf: gMSA (Name endet auf "$") oder normales Konto.
+    .DESCRIPTION
+        "FIRMA\gmsa-owuisync$" wird als gMSA behandelt, alles andere als Konto mit
+        Kennwort ("FIRMA\svc-owui-sync", ".\owui-svc" für ein lokales Konto).
+        Das Kennwort wird hier nicht gebraucht; nur Register-OwuiSyncTasks.ps1 und
+        Install-OwuiPortal.ps1 fragen es ab.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string] $Name)
+
+    if ($Name.TrimEnd().EndsWith('$')) {
+        Resolve-OwuiGmsa -Name $Name
+    }
+    else {
+        Resolve-OwuiPasswordAccount -Name $Name
     }
 }
 
@@ -401,6 +422,6 @@ function Get-OwuiPowerShellExe {
 }
 
 Export-ModuleMember -Function Get-OwuiDefault, Write-OwuiStep, Write-OwuiInfo, Write-OwuiOk,
-    Assert-OwuiAdministrator, Resolve-OwuiGmsa, Resolve-OwuiPasswordAccount, Set-OwuiAcl,
+    Assert-OwuiAdministrator, Resolve-OwuiGmsa, Resolve-OwuiPasswordAccount, Resolve-OwuiAccount, Set-OwuiAcl,
     Grant-OwuiBatchLogonRight, Test-OwuiBatchLogonRight, Register-OwuiTask, Invoke-OwuiTaskAndWait,
     Get-OwuiPowerShellExe

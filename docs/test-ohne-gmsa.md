@@ -2,9 +2,9 @@
 
 Diese Anleitung baut owui-folder-sync und das Self-Service-Portal auf einem
 Test-Server auf. Statt eines gMSA wird ein **normales Domänenkonto mit
-Kennwort** verwendet. Die Skripte sind dieselben wie für den Betrieb. Statt
-`-GmsaAccount` bekommen sie jeweils das Konto mit Kennwort
-(`-ServiceAccountCredential`) bzw. dessen Namen (`-ServiceAccount`).
+Kennwort** verwendet. Die Skripte sind dieselben wie für den Betrieb; sie
+bekommen den Namen des Kontos (`-ServiceAccount`) und fragen das Kennwort nur
+dort ab, wo Windows es speichern muss (geplante Aufgaben, App-Pool).
 
 Hintergründe zu den einzelnen Schritten stehen in
 [installation-windows.md](installation-windows.md) und [portal.md](portal.md).
@@ -26,8 +26,8 @@ Im Beispiel heißen die Dinge so (bitte durch eure Namen ersetzen):
 
 - Windows Server 2016 oder neuer in der Domäne, Windows PowerShell 5.1
   (vorinstalliert).
-- **Python muss nicht installiert sein.** `Install-OwuiFolderSync.ps1` (Schritt 3)
-  holt den Paketmanager uv, installiert damit ein eigenes Python 3.14 nach
+- **Python muss nicht installiert sein.** Schritt 3 installiert zuerst den
+  Paketmanager uv (eigenes Skript) und damit ein eigenes Python 3.14 nach
   `C:\Program Files\owui-folder-sync\python` und die Pakete in eine eigene
   Umgebung (`...\venv`). Ein schon vorhandenes Python auf dem Server wird nicht
   benutzt und nicht verändert.
@@ -48,9 +48,9 @@ Details und der Weg ohne github.com (`-UvZip`):
 
 | Schritt | Wer | Was |
 | --- | --- | --- |
-| 1 | Domänen-Admin | Dienstkonto und Gruppen anlegen |
+| 1 | Domänen-Admin | Dienstkonto und Gruppen bereitstellen |
 | 2 | Fileserver-Admin | Leserechte auf den Test-Ordnern |
-| 3 | lokaler Admin | Sync installieren |
+| 3 | lokaler Admin | Sync installieren (vier Skripte nacheinander) |
 | 4 | Admin | `config.yaml` für die Test-Instanz von Open WebUI |
 | 5 | lokaler Admin | API-Key speichern |
 | 6 | Admin | Sync testen (Probelauf, echter Lauf) |
@@ -58,67 +58,89 @@ Details und der Weg ohne github.com (`-UvZip`):
 | 8 | Domänen-Admin | SPN für Kerberos (für den ersten Test optional) |
 | 9 | Admin und Bearbeiter | Portal testen |
 
-## 1. Dienstkonto und Gruppen anlegen
+## 1. Dienstkonto und Gruppen
 
-Domänen-Admin, z. B. auf einem Rechner mit RSAT:
+Vom Domänen-Admin, auf dem üblichen Weg:
 
-```powershell
-$pw = Read-Host 'Kennwort für svc-owui-sync' -AsSecureString
-New-ADUser -Name svc-owui-sync -SamAccountName svc-owui-sync `
-    -Description 'owui-folder-sync (Test, später gMSA)' `
-    -AccountPassword $pw -Enabled $true -PasswordNeverExpires $true -CannotChangePassword $true
+- **Dienstkonto** (z. B. `FIRMA\svc-owui-sync`): normales Benutzerkonto, ohne
+  Adminrechte in der Domäne und auf dem Server. Kennwort läuft nicht ab (oder
+  ein fester Ablauf für den Wechsel, siehe [Kennwort ändern](#kennwort-ändern)).
+- **Lesegruppe** (z. B. `FIRMA\owui-folder-sync-Lesen`) mit dem Dienstkonto als
+  Mitglied. Die Leserechte auf den Ordnern gehen an die Gruppe, nicht an das
+  Konto. Beim späteren Umstieg auf ein gMSA kommt dieses einfach in dieselbe
+  Gruppe.
+- **Gruppe der Portal-Admins** (z. B. `FIRMA\OWUI-Sync-Admins`).
+- **Bearbeitergruppe** je Bereich (z. B. `FIRMA\Test-Pflege`) mit einem
+  Testkonto, das nicht in den Admins ist.
+- **Lesegruppen in Open WebUI**: die Gruppen, die später die Sammlungen lesen
+  dürfen. Sie heißen so wie im ADFS-Gruppen-Claim von Open WebUI.
 
-New-ADGroup -Name owui-folder-sync-Lesen -GroupScope Global -GroupCategory Security `
-    -Description 'Leserechte für owui-folder-sync auf den Quellordnern'
-Add-ADGroupMember -Identity owui-folder-sync-Lesen -Members svc-owui-sync
-
-New-ADGroup -Name OWUI-Sync-Admins -GroupScope Global -GroupCategory Security `
-    -Description 'Admins im Self-Service-Portal von owui-folder-sync'
-Add-ADGroupMember -Identity OWUI-Sync-Admins -Members <eigenes Konto>
-```
-
-- Das Konto braucht **keine** Adminrechte, weder in der Domäne noch auf dem
-  Server. Die Skripte geben ihm auf dem Server, was es braucht.
-- Gruppe für die Bearbeiter eines Bereichs (z. B. `FIRMA\Test-Pflege`) gleich
-  mit anlegen und ein Testkonto aufnehmen, das **nicht** in den Admins ist.
-- Die Lesegruppe heißt bewusst wie die, die `New-OwuiGmsa.ps1` später anlegt.
-  Beim Umstieg kommt nur das gMSA in dieselbe Gruppe.
-- Neue Gruppenmitgliedschaften gelten erst nach der nächsten Anmeldung. Für
-  das eigene Konto also einmal ab- und anmelden, bevor das Portal getestet wird.
+Neue Gruppenmitgliedschaften gelten erst nach der nächsten Anmeldung.
 
 ## 2. Leserechte auf den Test-Ordnern
 
-Auf dem Fileserver Freigabe und NTFS für die Lesegruppe, nur lesen
-(Einzelheiten in [installation-windows.md, Schritt 2](installation-windows.md#schritt-2-leserechte-auf-den-quellordnern)):
-
-```powershell
-Grant-SmbShareAccess -Name Test -AccountName 'FIRMA\owui-folder-sync-Lesen' -AccessRight Read -Force
-icacls 'D:\Shares\Test' /grant 'FIRMA\owui-folder-sync-Lesen:(OI)(CI)RX'
-```
-
-Für das Portal gilt dasselbe: Es läuft unter demselben Konto und liest damit die
+Die Lesegruppe braucht auf jedem Test-Ordner **Lesen** auf der Freigabe und
+**Lesen/Ausführen** in NTFS (für Ordner, Unterordner und Dateien). Schreibrechte
+braucht sie nicht. Das Portal läuft unter demselben Konto und liest damit die
 Unterordner.
 
 ## 3. Sync installieren
 
 Auf dem Test-Server in einer PowerShell „Als Administrator ausführen“, im
-Ordner `deploy\windows` des entpackten Repositorys:
+Ordner `deploy\windows` des entpackten Repositorys. Die Installation besteht
+aus vier Skripten, die nacheinander laufen. Jedes macht einen Schritt, zeigt,
+was es wohin schreibt, und nennt am Ende den nächsten Aufruf. Jedes lässt sich
+gefahrlos erneut ausführen. Die Ordner stehen bei jedem Aufruf ausdrücklich da:
 
 ```powershell
-$cred = Get-Credential 'FIRMA\svc-owui-sync'
-.\Install-OwuiFolderSync.ps1 -ServiceAccountCredential $cred
+$install = 'C:\Program Files\owui-folder-sync'
+$data    = 'C:\ProgramData\owui-folder-sync'
+$konto   = 'FIRMA\svc-owui-sync'
 ```
 
-Das Skript installiert uv, Python und die Pakete (siehe Voraussetzungen; das
-dauert beim ersten Mal ein paar Minuten). Es gibt dem Konto „Anmelden als
-Batchauftrag“ und Rechte auf
-`C:\ProgramData\owui-folder-sync` (Ändern, `config.yaml` nur Lesen). Dann legt es
-zwei Aufgaben unter dem Konto an: „Synchronisation“ (täglich, noch
-ausgeschaltet) und „Probelauf“. Die Warnung zum Konto mit Kennwort ist hier
-erwartet.
+### 3a. uv installieren
 
-`$cred` in derselben PowerShell offen lassen, die Schritte 5 und 7 brauchen es
-wieder.
+```powershell
+.\Install-OwuiUv.ps1 -InstallDir $install
+```
+
+Lädt uv (Paketmanager für Python) in der getesteten Version von GitHub, prüft
+die SHA-256-Prüfsumme und legt `uv.exe` nach `$install\bin`. Sonst nichts: kein
+PATH, keine Registry, kein Dienst. Ohne Zugriff auf GitHub die ZIP-Datei selbst
+laden und mit `-UvZip` angeben.
+
+### 3b. Programm mit Python installieren
+
+```powershell
+.\Install-OwuiProgram.ps1 -InstallDir $install
+```
+
+Kopiert den Quellstand nach `$install\app`, lässt uv Python 3.14 nach
+`$install\python` und die Pakete laut `uv.lock` nach `$install\venv`
+installieren. Danach gibt es `$install\venv\Scripts\owui-folder-sync.exe`. Das
+dauert beim ersten Mal ein paar Minuten.
+
+### 3c. Datenordner, Rechte und Konfiguration
+
+```powershell
+.\Initialize-OwuiDataDir.ps1 -InstallDir $install -DataDir $data -ServiceAccount $konto
+```
+
+Legt `$data` und `$data\logs` an. Zugriff haben nur SYSTEM, Administratoren und
+das Dienstkonto (Ändern). Legt `config.yaml` aus der Vorlage an (das Konto darf
+sie nur lesen), registriert die Ereignisquelle „owui-folder-sync“ und gibt dem
+Konto lokal „Anmelden als Batchauftrag“ (für die geplanten Aufgaben). Wird
+dieses Recht per GPO verwaltet, das Konto bzw. die Lesegruppe dort eintragen.
+
+### 3d. Geplante Aufgaben
+
+```powershell
+.\Register-OwuiSyncTasks.ps1 -InstallDir $install -DataDir $data -ServiceAccount $konto
+```
+
+Fragt das Kennwort des Kontos ab (die Aufgabenplanung speichert es selbst) und
+legt unter `\owui-folder-sync\` zwei Aufgaben an: „Synchronisation“ (täglich,
+noch **ausgeschaltet**) und „Probelauf“ (nur von Hand, ändert nichts).
 
 ## 4. Konfiguration
 
@@ -137,10 +159,13 @@ in Schritt 9 als Bereich über das Portal dazu und darf deshalb nicht auch in
 ## 5. API-Key speichern
 
 ```powershell
+$cred = Get-Credential $konto
 .\Set-OwuiApiKey.ps1 -ServiceAccountCredential $cred
 ```
 
-Fragt den API-Key verdeckt ab und speichert ihn so, dass nur
+Das Skript braucht das Kennwort, weil es den Key unter dem Dienstkonto
+verschlüsselt. `$cred` in derselben PowerShell offen lassen, Schritt 7 braucht
+es wieder. Es fragt den API-Key verdeckt ab und speichert ihn so, dass nur
 `svc-owui-sync` ihn entschlüsseln kann. Wird das Kennwort des Kontos später von
 einem Admin **zurückgesetzt** (nicht regulär geändert), diesen Schritt
 wiederholen.
@@ -278,7 +303,7 @@ beide Installationsskripte mit dem neuen Kennwort erneut ausführen:
 
 ```powershell
 $cred = Get-Credential 'FIRMA\svc-owui-sync'
-.\Install-OwuiFolderSync.ps1 -ServiceAccountCredential $cred
+.\Register-OwuiSyncTasks.ps1 -InstallDir $install -DataDir $data -ServiceAccount $konto -Credential $cred
 .\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred -PortalPath C:\Install\owui-portal -HostName owui-test.firma.local `
     -CertificateThumbprint <Fingerabdruck>
 ```
