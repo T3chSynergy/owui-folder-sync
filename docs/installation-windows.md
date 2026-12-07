@@ -404,7 +404,7 @@ wiederholen.
 
 | Symptom | Ursache und Abhilfe |
 | --- | --- |
-| Nach einem Update läuft noch der alte Stand (z. B. „Schema-Version 2“ bei `portal init-db`, unbekannter Befehl `orphans`) | Install-OwuiProgram.ps1 vor Dezember 2026 hat das Paket bei gleicher Versionsnummer nicht neu gebaut. Einmal `Remove-Item "$install\venv" -Recurse -Force` und `Install-OwuiProgram.ps1` erneut ausführen; neuere Versionen des Skripts bauen immer neu. |
+| Nach einem Update läuft noch der alte Stand (z. B. „Schema-Version 2“ bei `portal init-db`, unbekannter Befehl `orphans`) | Install-OwuiProgram.ps1 vor Dezember 2026 hat das Paket bei gleicher Versionsnummer nicht neu gebaut. Einmal `Remove-Item "$install\venv","$install\uv-cache" -Recurse -Force` (uv hält das alte Paket auch im Zwischenspeicher) und `Install-OwuiProgram.ps1` erneut ausführen; neuere Versionen des Skripts bauen immer neu. |
 | Aufgabe: „Letztes Ergebnis“ `0x80070569` | Recht „Anmelden als Batchauftrag“ fehlt (GPO prüfen, siehe Schritt 3). |
 | Aufgabe: `0x8007052E` oder startet nicht | Server darf das Kennwort des gMSA nicht abrufen: `New-OwuiGmsa.ps1 -ComputerName …`, dann `Test-ADServiceAccount gmsa-owuisync`. |
 | Exit-Code 3, „API-Key-Datei nicht lesbar“ | `Set-OwuiApiKey.ps1` noch nicht ausgeführt oder `api_key_file` zeigt woanders hin. |
