@@ -1,10 +1,12 @@
 """Einstiegspunkt ``owui-folder-sync`` mit den Befehlen ``validate``, ``plan``, ``run``,
-``store-api-key`` und ``portal`` (``init-db``, ``check-scheduler``, ``ensure-schedule``)."""
+``store-api-key``, ``orphans`` und ``portal`` (``init-db``, ``check-scheduler``,
+``ensure-schedule``)."""
 
 from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
 import sys
 from collections.abc import Sequence
@@ -19,6 +21,8 @@ from owui_folder_sync.config import Config, ConfigError, Mode, load_config, merg
 from owui_folder_sync.exitcodes import ExitCode
 from owui_folder_sync.jobqueue import process_queue
 from owui_folder_sync.logs import setup_logging
+from owui_folder_sync.orphans import OrphanError, delete_orphan, list_orphans
+from owui_folder_sync.owui import OpenWebUI, OpenWebUIError
 from owui_folder_sync.runner import Options, Runner, print_report
 from owui_folder_sync.watchdog import check_scheduler
 
@@ -83,6 +87,18 @@ def build_parser() -> argparse.ArgumentParser:
         "store-api-key",
         help="API-Key von der Standardeingabe lesen und in api_key_file speichern "
         "(unter Windows mit DPAPI für das ausführende Konto verschlüsselt)",
+    )
+    orphans = sub.add_parser(
+        "orphans",
+        help="Verwaiste Sammlungen auflisten oder (nur ausdrücklich) in Open WebUI löschen",
+    )
+    orphans.add_argument("--json", action="store_true", help="Liste als JSON ausgeben")
+    orphans.add_argument(
+        "--delete",
+        metavar="ID",
+        action="append",
+        default=[],
+        help="Diese verwaiste Sammlung samt Dateien in Open WebUI löschen (mehrfach möglich)",
     )
     portal_cmd = sub.add_parser("portal", help="Datenbank des Self-Service-Portals")
     portal_sub = portal_cmd.add_subparsers(dest="portal_command", required=True, metavar="AKTION")
@@ -183,6 +199,9 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
     if args.command == "validate":
         return _validate(config)
 
+    if args.command == "orphans":
+        return _orphans_command(config, args)
+
     if args.command == "store-api-key":
         key = sys.stdin.readline().strip()
         if not key:
@@ -207,6 +226,36 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
     report = Runner(config, alerter).run(options)
     print_report(report, sys.stdout)
     return report.exit_code
+
+
+def _orphans_command(config: Config, args: argparse.Namespace) -> int:
+    if args.delete:
+        setup_logging(runtime.log_dir(config), verbose=args.verbose)
+    try:
+        api_key = runtime.load_api_key(config)
+        with OpenWebUI(str(config.openwebui.url), api_key, config.openwebui.timeout) as owui:
+            if not args.delete:
+                found = list_orphans(config, owui)
+                if args.json:
+                    print(json.dumps([o.to_dict() for o in found], ensure_ascii=False))
+                elif not found:
+                    print("Keine verwaisten Sammlungen.")
+                for o in [] if args.json else found:
+                    files = "?" if o.files is None else str(o.files)
+                    name = o.name or "(in Open WebUI nicht mehr vorhanden)"
+                    print(f"{o.kb_id}  seit {o.since}  {name}  [{files} Dateien]  {o.path}")
+                return ExitCode.OK
+            failed = False
+            for kb_id in args.delete:
+                try:
+                    print(delete_orphan(config, owui, kb_id))
+                except (OrphanError, OpenWebUIError) as exc:
+                    print(str(exc), file=sys.stderr)
+                    failed = True
+            return ExitCode.PARTIAL_FAILURE if failed else ExitCode.OK
+    except (runtime.ApiKeyError, runtime.LockError, OpenWebUIError) as exc:
+        print(str(exc), file=sys.stderr)
+        return ExitCode.ABORTED
 
 
 def _validate(config: Config) -> int:

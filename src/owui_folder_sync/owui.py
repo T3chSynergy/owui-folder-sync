@@ -189,6 +189,21 @@ class OpenWebUI:
             json={"name": name, "description": description},
         )
 
+    def delete_knowledge(self, kb_id: str) -> bool:
+        """Sammlung samt Dateien löschen. ``False``, wenn es sie nicht (mehr) gibt."""
+        try:
+            response = self._http.request("DELETE", f"/api/v1/knowledge/{kb_id}/delete")
+        except httpx.HTTPError as exc:
+            raise OpenWebUIError(f"DELETE /api/v1/knowledge/{kb_id}/delete: {exc}") from exc
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return False
+        if response.is_error:
+            raise OpenWebUIError(
+                f"DELETE /api/v1/knowledge/{kb_id}/delete: HTTP {response.status_code} – "
+                f"{_detail(response)}"
+            )
+        return True
+
     def set_access(self, kb_id: str, grants: frozenset[Grant]) -> None:
         self._request(
             "POST",

@@ -1,0 +1,47 @@
+@page "/admin/verwaist"
+@model OwuiFolderSync.Portal.Pages.Admin.OrphansModel
+@{
+    ViewData["Title"] = "Verwaiste Sammlungen";
+}
+<h1>Verwaiste Sammlungen</h1>
+<p>Verwaist ist eine Wissenssammlung, deren Ordner oder Bereich es nicht mehr gibt (gelöscht, umbenannt, ausgeschaltet oder Modus bzw. Ordner des Bereichs geändert). Der Sync löscht sie nie von sich aus. In Open WebUI bleibt sie sichtbar, bis sie hier gelöscht wird.</p>
+@if (Model.Error is not null)
+{
+    <p class="flash error">Liste nicht verfügbar.</p>
+    <pre>@Model.Error</pre>
+}
+else if (Model.Orphans.Count == 0)
+{
+    <p>Keine verwaisten Sammlungen.</p>
+}
+else
+{
+    <table>
+        <thead><tr><th>Sammlung</th><th>Ordner</th><th>Verwaist seit</th><th>Dateien</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var o in Model.Orphans)
+        {
+            var url = Model.KnowledgeUrl(o);
+            <tr>
+                <td>
+                    @if (url is not null) { <a href="@url" target="_blank" rel="noopener">@o.Name</a> }
+                    else { @(o.Exists ? o.Name : "(in Open WebUI nicht mehr vorhanden)") }
+                    <div class="small">@o.Source</div>
+                </td>
+                <td><code>@o.Path</code></td>
+                <td>@o.Since</td>
+                <td>@(o.Files?.ToString() ?? "–")</td>
+                <td>
+                    <form method="post" asp-page-handler="Delete">
+                        <input type="hidden" name="kbId" value="@o.KbId" />
+                        <input type="hidden" name="name" value="@o.Name" />
+                        <label class="check"><input type="checkbox" name="confirm" value="true" required /> Endgültig löschen</label>
+                        <button type="submit" class="danger">Löschen</button>
+                    </form>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+    <p class="small">Löschen entfernt die Sammlung samt Dateien in Open WebUI. Das lässt sich nicht rückgängig machen. Taucht der Ordner später wieder auf, legt der Sync eine neue Sammlung an.</p>
+}

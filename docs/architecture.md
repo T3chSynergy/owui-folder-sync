@@ -97,7 +97,8 @@ Geprüft mit Open WebUI 0.13.5.
 | `portal` | Portal-Datenbank `portal.db`: Bereiche lesen, Aufträge abholen, Verlauf schreiben |
 | `jobqueue` | `run --queued`: Sofort-Replikationen aus dem Portal nacheinander abarbeiten |
 | `hooks` | Befehle vor und nach der Replikation eines Eintrags |
-| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `store-api-key` / `portal init-db` |
+| `cli` | Einstiegspunkt `owui-folder-sync validate` / `plan` / `run` / `orphans` / `store-api-key` / `portal init-db` |
+| `orphans` | Verwaiste Sammlungen auflisten und auf ausdrücklichen Wunsch löschen |
 
 Dazu kommt das **Self-Service-Portal** (ASP.NET Core im IIS, `portal/`), über das
 Admins Bereiche anlegen und Fachbereiche ihre Unterordner, Dateitypen und
@@ -342,7 +343,16 @@ aus `config.yaml` entfernt, wird die zugehörige Sammlung **nicht gelöscht**:
 - In Open WebUI ändert sich nichts. Das Datum steht in `state.json`, der Lauf
   protokolliert eine Warnung (Ereignis 2005, „verwaist seit <Datum>“) und führt
   die Sammlung in der Zusammenfassung und im Portal auf.
-- Ein Admin entscheidet und löscht bei Bedarf von Hand in Open WebUI.
+- Ein Admin entscheidet und löscht bei Bedarf: im Portal unter „Verwaist“
+  (`/admin/verwaist`) oder mit `owui-folder-sync orphans --delete <ID>`. Gelöscht
+  wird nur, was in `state.json` als verwaist steht; Sammlung samt Dateien in Open
+  WebUI und der Eintrag in `state.json` und `portal.db` verschwinden. Der Befehl
+  hält dieselbe Sperre wie ein Lauf. Von Hand in Open WebUI zu löschen geht
+  auch; der nächste Gesamtlauf räumt dann den Eintrag in `state.json` auf.
+- Ändert ein Admin **Ordner oder Modus** eines Eintrags bzw. Bereichs, gehören
+  die Sammlungen zu anderen Ordnern: Es entstehen neue (alles wird neu
+  hochgeladen) und die bisherigen werden verwaist. Das Portal weist vor dem
+  Speichern darauf hin.
 
 Ein umbenannter Unterordner erscheint damit als neue Sammlung (wird neu
 indexiert), die alte bleibt als „verwaist“ bestehen. Taucht der Ordner wieder

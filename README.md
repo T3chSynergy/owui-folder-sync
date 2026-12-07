@@ -142,6 +142,7 @@ einer Open-WebUI-Attrappe, siehe
 | `validate` | Konfiguration prüfen und zusammenfassen, ohne Open WebUI anzufassen |
 | `plan [--source NAME]` | Zeigen, was ein Lauf ändern würde (ändert nichts) |
 | `run [--source NAME] [--allow-mass-delete]` | Synchronisation ausführen |
+| `orphans [--json] [--delete ID]` | Verwaiste Sammlungen auflisten; mit `--delete` eine davon samt Dateien in Open WebUI löschen (nur ausdrücklich, nie automatisch) |
 | `store-api-key` | API-Key von der Standardeingabe lesen und in `api_key_file` speichern (unter Windows DPAPI-verschlüsselt für das ausführende Konto) |
 
 Den API-Key liest das Tool aus `api_key_file` oder, falls gesetzt, aus der

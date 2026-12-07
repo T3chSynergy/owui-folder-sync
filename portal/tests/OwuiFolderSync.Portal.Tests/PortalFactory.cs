@@ -191,6 +191,36 @@ public sealed class FakeSyncCli : ISyncCli
         Calls.Add("validate");
         return Task.FromResult(new CommandResult(true, 0, "Konfiguration gültig"));
     }
+
+    /// <summary>Verwaiste Sammlungen, wie <c>orphans --json</c> sie liefert.</summary>
+    public List<(string KbId, string Name, string Path)> Orphans { get; } = [];
+
+    public Task<CommandResult> OrphansAsync(CancellationToken ct)
+    {
+        Calls.Add("orphans");
+        var items = Orphans.Select(o => new
+        {
+            kb_id = o.KbId,
+            name = o.Name,
+            path = o.Path,
+            source = "Bereich",
+            since = "2026-12-07",
+            files = 3,
+            exists = true,
+        });
+        // Wie in echt: davor können Protokollzeilen stehen
+        var json = System.Text.Json.JsonSerializer.Serialize(items);
+        return Task.FromResult(new CommandResult(true, 0, "Hinweis\n" + json));
+    }
+
+    public Task<CommandResult> DeleteOrphanAsync(string kbId, CancellationToken ct)
+    {
+        Calls.Add($"orphans --delete {kbId}");
+        var removed = Orphans.RemoveAll(o => o.KbId == kbId) > 0;
+        return Task.FromResult(removed
+            ? new CommandResult(true, 0, $"Verwaiste Sammlung {kbId} in Open WebUI gelöscht.")
+            : new CommandResult(false, 2, $"Sammlung {kbId} ist nicht als verwaist bekannt"));
+    }
 }
 
 public static partial class Forms

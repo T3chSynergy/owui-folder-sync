@@ -30,6 +30,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         public string? HookAfter { get; set; }
         public int? HookTimeout { get; set; }
         public bool Enabled { get; set; } = true;
+        public bool ConfirmMove { get; set; }
     }
 
     [BindProperty]
@@ -40,6 +41,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
     public string? CheckOutput { get; private set; }
     public bool CheckAvailable => cli.Available;
     public List<string> DisabledSubfolders { get; private set; } = [];
+    public string? MoveWarning { get; private set; }
 
     public IActionResult OnGet(long? id)
     {
@@ -109,6 +111,11 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         {
             return Page();
         }
+        if (existing is not null && !Form.ConfirmMove && MovesCollections(existing, area) is { } warning)
+        {
+            MoveWarning = warning;
+            return Page();
+        }
         var user = AccessService.UserName(User);
         if (existing is null)
         {
@@ -145,6 +152,35 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         var res = await cli.ValidateAsync(ct);
         CheckOutput = res.Output;
         return Page();
+    }
+
+    /// <summary>
+    /// Ordner oder Modus geändert: Die Sammlungen gehören zu anderen Ordnern, es entstehen
+    /// neue und die bisherigen werden verwaist. Vor dem Speichern darauf hinweisen.
+    /// </summary>
+    private static string? MovesCollections(Area old, Area changed)
+    {
+        static string Key(string path) => path.Trim().TrimEnd('\\', '/').ToLowerInvariant();
+        var modeChanged = old.Mode != changed.Mode;
+        var pathChanged = Key(old.Path) != Key(changed.Path);
+        if (!modeChanged && !pathChanged)
+        {
+            return null;
+        }
+        var what = (modeChanged, pathChanged) switch
+        {
+            (true, true) => "Ordner und Modus ändern sich",
+            (true, false) => old.IsSubfolders
+                ? "Der Modus wechselt von „Unterordner“ zu „Einzelordner“"
+                : "Der Modus wechselt von „Einzelordner“ zu „Unterordner“",
+            _ => "Der Ordner ändert sich",
+        };
+        var result = changed.IsSubfolders
+            ? "Beim nächsten Lauf entsteht je Unterordner eine neue Wissenssammlung"
+            : "Beim nächsten Lauf entsteht eine neue Wissenssammlung mit allen Dateien (auch aus den Unterordnern)";
+        return $"{what}. {result}; alles wird neu hochgeladen und indexiert. Die bisherigen Sammlungen "
+            + "werden nicht gelöscht, sondern beim nächsten Gesamtlauf „verwaist“ und bleiben in Open WebUI sichtbar, "
+            + "bis ein Admin sie unter „Verwaist“ löscht.";
     }
 
     private Area ToArea(Area? existing)

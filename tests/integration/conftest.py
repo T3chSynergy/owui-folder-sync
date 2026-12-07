@@ -10,9 +10,8 @@ Start (gleiches Image wie in GitHub Actions)::
 
 Ohne ``OWUI_TEST_URL`` werden die Tests übersprungen. Das erste Konto in einer
 frischen Open WebUI wird Admin; die Tests legen es bei Bedarf an und holen sich
-einen API-Key. Achtung: Die Tests löschen am Ende alle Sammlungen mit
-owui-folder-sync-Markierung oder dem Namensanfang ``IT Hand`` und alle Gruppen
-mit dem Präfix ``IT-``. Nie gegen
+einen API-Key. Achtung: Die Tests löschen am Ende alle Sammlungen mit dem
+Namensanfang ``IT `` und alle Gruppen mit dem Präfix ``IT-``. Nie gegen
 eine produktive Instanz laufen lassen.
 """
 

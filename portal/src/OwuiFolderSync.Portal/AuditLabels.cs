@@ -17,6 +17,7 @@ public static class AuditLabels
         "schedule.create" => "Zeitplan angelegt",
         "schedule.update" => "Zeitplan geändert",
         "schedule.delete" => "Zeitplan gelöscht",
+        "orphan.delete" => "Verwaiste Sammlung gelöscht",
         _ => action,
     };
 
@@ -44,6 +45,8 @@ public static class AuditLabels
         ["time"] = "Uhrzeit",
         ["weekdays"] = "Wochentage",
         ["status"] = "Status",
+        ["kb_id"] = "Sammlungs-ID",
+        ["collection"] = "Sammlung",
     };
 
     /// <summary>Gespeicherte Details (JSON) als lesbare Zeilen „Feld: Wert“ bzw. „Feld: alt → neu“.</summary>

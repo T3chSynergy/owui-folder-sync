@@ -11,6 +11,8 @@ public interface ISyncCli
     bool Available { get; }
     Task<CommandResult> PlanAsync(string entry, CancellationToken ct);
     Task<CommandResult> ValidateAsync(CancellationToken ct);
+    Task<CommandResult> OrphansAsync(CancellationToken ct);
+    Task<CommandResult> DeleteOrphanAsync(string kbId, CancellationToken ct);
 }
 
 public sealed class SyncCli(IOptions<PortalOptions> options) : ISyncCli
@@ -20,6 +22,11 @@ public sealed class SyncCli(IOptions<PortalOptions> options) : ISyncCli
     public Task<CommandResult> PlanAsync(string entry, CancellationToken ct) => RunAsync(["plan", "--entry", entry], ct);
 
     public Task<CommandResult> ValidateAsync(CancellationToken ct) => RunAsync(["validate"], ct);
+
+    public Task<CommandResult> OrphansAsync(CancellationToken ct) => RunAsync(["orphans", "--json"], ct);
+
+    public Task<CommandResult> DeleteOrphanAsync(string kbId, CancellationToken ct) =>
+        RunAsync(["orphans", "--delete", kbId], ct);
 
     private Task<CommandResult> RunAsync(List<string> args, CancellationToken ct)
     {
