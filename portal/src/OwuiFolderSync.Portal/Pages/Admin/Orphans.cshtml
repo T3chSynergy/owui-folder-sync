@@ -26,7 +26,7 @@ else
                 <td>
                     @if (url is not null) { <a href="@url" target="_blank" rel="noopener">@o.Name</a> }
                     else { @(o.Exists ? o.Name : "(in Open WebUI nicht mehr vorhanden)") }
-                    <div class="small">@o.Source</div>
+                    <div class="small">@o.Source@(o.ModelId is null ? "" : $" · mit Modell {o.ModelId}")</div>
                 </td>
                 <td><code>@o.Path</code></td>
                 <td>@o.Since</td>
@@ -43,5 +43,5 @@ else
         }
         </tbody>
     </table>
-    <p class="small">Löschen entfernt die Sammlung samt Dateien in Open WebUI. Das lässt sich nicht rückgängig machen. Taucht der Ordner später wieder auf, legt der Sync eine neue Sammlung an.</p>
+    <p class="small">Löschen entfernt die Sammlung samt Dateien in Open WebUI, dazu ihr Modell aus der Modellvorlage, falls es eines gibt. Das lässt sich nicht rückgängig machen. Taucht der Ordner später wieder auf, legt der Sync eine neue Sammlung an.</p>
 }

@@ -269,6 +269,103 @@ def test_orphans_are_listed_and_deleted_only_on_request(env: Env, mock_url: str)
     assert _run(env.config, "run")[0] == ExitCode.OK
 
 
+def _models(url: str) -> dict[str, dict[str, Any]]:
+    models: list[dict[str, Any]] = httpx.get(f"{url}/_mock/state").json()["models"]
+    return {m["name"]: m for m in models}
+
+
+def test_model_per_collection_from_template(env: Env, mock_url: str) -> None:
+    api = httpx.Client(base_url=mock_url, headers={"Authorization": f"Bearer {KEY}"})
+    template = {
+        "id": "vorlage",
+        "base_model_id": "gpt-x",
+        "name": "Vorlage",
+        "meta": {
+            "description": "Hilft {name}",
+            "knowledge": [{"id": "glossar", "type": "collection", "name": "Glossar"}],
+            "capabilities": {"citations": True},
+        },
+        "params": {"system": "Du beantwortest Fragen zu {subfolder}: {description}"},
+    }
+    api.post("/api/v1/models/create", json=template).raise_for_status()
+    env.write("T/Anlage-A/a.md")
+    env.write("T/Anlage-B/b.md")
+    area = env.add_area(
+        name="T – {subfolder}",
+        path=str(env.share / "T"),
+        mode="subfolders",
+        description="Technik",
+        model_template="vorlage",
+    )
+
+    code, out = _run(env.config, "plan")
+    assert code == ExitCode.OK, out
+    assert "wird angelegt" in out
+    assert set(_models(mock_url)) == {"Vorlage"}
+
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    kbs = {k["name"]: k for k in httpx.get(f"{mock_url}/_mock/state").json()["knowledge"]}
+    models = _models(mock_url)
+    a = models["T – Anlage-A"]
+    assert a["id"].startswith("owui-folder-sync-")
+    assert a["base_model_id"] == "gpt-x"
+    assert a["params"]["system"] == "Du beantwortest Fragen zu Anlage-A: Technik"
+    assert a["meta"]["description"] == "Hilft T – Anlage-A"
+    assert a["meta"]["capabilities"] == {"citations": True}
+    assert [k["id"] for k in a["meta"]["knowledge"]] == ["glossar", kbs["T – Anlage-A"]["id"]]
+    assert a["access_grants"] == kbs["T – Anlage-A"]["access_grants"]
+    with env.conn() as conn:
+        rows = conn.execute("SELECT model_id FROM collections ORDER BY name").fetchall()
+    assert [r["model_id"] for r in rows] == [a["id"], models["T – Anlage-B"]["id"]]
+
+    # Von Hand geändert: Prompt bleibt, Wissen und Rechte werden wiederhergestellt
+    api.post(
+        "/api/v1/models/model/update",
+        json={**a, "name": "Eigener Name", "meta": {"knowledge": []}, "params": {"system": "X"}},
+    ).raise_for_status()
+    api.post(
+        "/api/v1/models/model/access/update", json={"id": a["id"], "access_grants": []}
+    ).raise_for_status()
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    a = _models(mock_url)["Eigener Name"]
+    assert a["params"]["system"] == "X"
+    assert [k["id"] for k in a["meta"]["knowledge"]] == [kbs["T – Anlage-A"]["id"]]
+    assert a["access_grants"] == kbs["T – Anlage-A"]["access_grants"]
+
+    # Von Hand gelöscht: wird neu angelegt
+    api.post("/api/v1/models/model/delete", json={"id": a["id"]}).raise_for_status()
+    assert _run(env.config, "run")[0] == ExitCode.OK
+    assert "T – Anlage-A" in _models(mock_url)
+
+    # Unterordner ausgeschaltet: Sammlung verwaist, Löschen entfernt auch das Modell
+    env.update_area(area, disabled_subfolders=["Anlage-B"])
+    assert _run(env.config, "run")[0] == ExitCode.WARNINGS
+    [orphan] = _orphans(env.config)
+    assert orphan["model_id"] == models["T – Anlage-B"]["id"]
+    code, out = _run(env.config, "orphans", "--delete", orphan["kb_id"])
+    assert code == ExitCode.OK, out
+    assert set(_models(mock_url)) == {"Vorlage", "T – Anlage-A"}
+
+    # Vorlage entfernt: Modell bleibt, wird aber nicht mehr gepflegt
+    env.update_area(area, model_template=None)
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.WARNINGS, out
+    assert "nicht mehr gepflegt" in out
+    assert set(_models(mock_url)) == {"Vorlage", "T – Anlage-A"}
+    assert _run(env.config, "run")[0] == ExitCode.OK
+
+
+def test_missing_model_template_only_warns(env: Env, mock_url: str) -> None:
+    env.write("A/x.md")
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder", model_template="fehlt")
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.WARNINGS, out
+    assert "Modellvorlage 'fehlt' gibt es in Open WebUI nicht" in out
+    assert _files(mock_url) == {"A": ["x.md"]}
+
+
 def test_invalid_area_is_skipped_and_blocks_orphan_marking(env: Env, mock_url: str) -> None:
     env.write("A/x.md")
     env.write("B/y.md")
@@ -544,7 +641,7 @@ def test_migration_from_schema_1_keeps_jobs(env: Env) -> None:
         )
     code, out = _run(env.config, "portal", "init-db")
     assert code == ExitCode.OK, out
-    assert "Schema-Version 2" in out
+    assert f"Schema-Version {portal.SCHEMA_VERSION}" in out
     with env.conn() as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == portal.SCHEMA_VERSION
         row = conn.execute("SELECT area_id, trigger, status FROM jobs").fetchone()
@@ -555,6 +652,25 @@ def test_migration_from_schema_1_keeps_jobs(env: Env) -> None:
         )
         assert conn.execute("SELECT COUNT(*) FROM schedules").fetchone()[0] == 0
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_migration_from_schema_2_adds_model_columns(env: Env) -> None:
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    with env.conn() as conn:
+        conn.executescript(
+            """
+            ALTER TABLE areas DROP COLUMN model_template;
+            ALTER TABLE collections DROP COLUMN model_id;
+            PRAGMA user_version = 2;
+            """
+        )
+    code, out = _run(env.config, "portal", "init-db")
+    assert code == ExitCode.OK, out
+    with env.conn() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == portal.SCHEMA_VERSION
+        env.update_area(1, model_template="vorlage")
+        loaded = portal.load_areas(conn)
+    assert [src.model_template for _, src in loaded.sources] == ["vorlage"]
 
 
 def test_ensure_schedule_and_watchdog(env: Env) -> None:

@@ -82,6 +82,10 @@ Entscheidungen:
   ADFS nach Open WebUI; fehlt eine Gruppe noch (niemand hat sich angemeldet),
   legt das Tool sie mit exakt diesem Namen an. Besitzer der Sammlungen ist ein
   Admin-Dienstkonto.
+- **Ein Modell je Sammlung** auf Wunsch: Mit `model_template` (ID eines Modells
+  in Open WebUI) legt der Sync je Sammlung einmalig ein Modell nach diesem
+  Vorbild an, mit der Sammlung als Wissen und denselben Leserechten. Danach
+  pflegt er nur noch Wissen und Rechte.
 - **Vorhandene Sammlungen** lassen sich über `adopt` (ID der Sammlung)
   übernehmen; Dateien mit gleichem Namen, Ordner und Inhalt werden dabei nicht
   neu hochgeladen. `plan` zeigt vorher genau, was sich ändert.

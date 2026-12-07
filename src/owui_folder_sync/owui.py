@@ -50,17 +50,51 @@ class Knowledge:
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Knowledge:
-        grants = frozenset(
-            Grant(g["principal_type"], g["principal_id"], g["permission"])
-            for g in data.get("access_grants") or []
-        )
         return cls(
             id=data["id"],
             name=data.get("name") or "",
             description=data.get("description") or "",
-            grants=grants,
+            grants=_grants(data),
             file_count=data.get("file_count"),
         )
+
+
+def _grants(data: dict[str, Any]) -> frozenset[Grant]:
+    return frozenset(
+        Grant(g["principal_type"], g["principal_id"], g["permission"])
+        for g in data.get("access_grants") or []
+    )
+
+
+@dataclass(frozen=True)
+class Model:
+    """Eigenes Modell („Workspace-Modell“) in Open WebUI."""
+
+    id: str
+    name: str
+    base_model_id: str | None
+    meta: dict[str, Any]
+    params: dict[str, Any]
+    grants: frozenset[Grant] = field(default_factory=frozenset)
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> Model:
+        return cls(
+            id=data["id"],
+            name=data.get("name") or "",
+            base_model_id=data.get("base_model_id"),
+            meta=dict(data.get("meta") or {}),
+            params=dict(data.get("params") or {}),
+            grants=_grants(data),
+        )
+
+    @property
+    def knowledge_ids(self) -> list[str]:
+        return [
+            str(k["id"])
+            for k in self.meta.get("knowledge") or []
+            if isinstance(k, dict) and "id" in k
+        ]
 
 
 def read_grants(group_ids: list[str]) -> frozenset[Grant]:
@@ -202,6 +236,71 @@ class OpenWebUI:
                 f"DELETE /api/v1/knowledge/{kb_id}/delete: HTTP {response.status_code} – "
                 f"{_detail(response)}"
             )
+        return True
+
+    # -- Modelle --------------------------------------------------------- #
+
+    def get_model(self, model_id: str) -> Model | None:
+        """Eigenes Modell lesen; ``None``, wenn es das Modell nicht gibt."""
+        try:
+            response = self._http.get("/api/v1/models/model", params={"id": model_id})
+        except httpx.HTTPError as exc:
+            raise OpenWebUIError(f"GET /api/v1/models/model?id={model_id}: {exc}") from exc
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return None
+        if response.is_error:
+            raise OpenWebUIError(
+                f"GET /api/v1/models/model?id={model_id}: HTTP {response.status_code} – "
+                f"{_detail(response)}"
+            )
+        return Model.from_api(response.json())
+
+    def create_model(self, model: Model) -> Model:
+        data = self._request(
+            "POST",
+            "/api/v1/models/create",
+            json={
+                "id": model.id,
+                "base_model_id": model.base_model_id,
+                "name": model.name,
+                "meta": model.meta,
+                "params": model.params,
+                "access_grants": [g.to_dict() for g in sorted(model.grants, key=_grant_sort)],
+                "is_active": True,
+            },
+        )
+        return Model.from_api(data)
+
+    def update_model_meta(self, model: Model, meta: dict[str, Any]) -> None:
+        """Meta (z. B. angehängtes Wissen) ändern; Name, Parameter und Bild bleiben."""
+        body_meta = {k: v for k, v in meta.items() if k != "profile_image_url"}
+        self._request(
+            "POST",
+            "/api/v1/models/model/update",
+            json={
+                "id": model.id,
+                "base_model_id": model.base_model_id,
+                "name": model.name,
+                "meta": body_meta,
+                "params": model.params,
+            },
+        )
+
+    def set_model_access(self, model_id: str, grants: frozenset[Grant]) -> None:
+        self._request(
+            "POST",
+            "/api/v1/models/model/access/update",
+            json={
+                "id": model_id,
+                "access_grants": [g.to_dict() for g in sorted(grants, key=_grant_sort)],
+            },
+        )
+
+    def delete_model(self, model_id: str) -> bool:
+        """Modell löschen. ``False``, wenn es das Modell nicht (mehr) gibt."""
+        if self.get_model(model_id) is None:
+            return False
+        self._request("POST", "/api/v1/models/model/delete", json={"id": model_id})
         return True
 
     def set_access(self, kb_id: str, grants: frozenset[Grant]) -> None:

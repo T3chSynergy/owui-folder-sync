@@ -121,6 +121,19 @@ def resolve_groups(
 
 
 @dataclass
+class ModelStep:
+    """Eigenes Modell zur Sammlung (``model_template``), siehe ``models.py``."""
+
+    model_id: str
+    created: bool = False
+    knowledge_added: bool = False
+    grants_changed: bool = False
+    released: bool = False
+    """Vorlage entfernt: Das Modell bleibt in Open WebUI, wird aber nicht mehr gepflegt."""
+    error: str | None = None
+
+
+@dataclass
 class CollectionAction:
     target: Target
     kb: Knowledge | None = None
@@ -134,6 +147,7 @@ class CollectionAction:
     grants_change: bool = False
     error: str | None = None
     name_taken: list[str] = field(default_factory=list)
+    model: ModelStep | None = None
     """IDs fremder Sammlungen in Open WebUI mit demselben Namen (nur Warnung)."""
 
     @property
@@ -438,7 +452,13 @@ def _apply_collection(
     for key, entry in list(state.entries.items()):
         if entry.kb_id == action.kb.id and key != target.key:
             del state.entries[key]
-    state.entries[target.key] = Entry(action.kb.id, target.path, target.source.name)
+    previous = state.entries.get(target.key)
+    state.entries[target.key] = Entry(
+        action.kb.id,
+        target.path,
+        target.source.name,
+        model_id=previous.model_id if previous else None,
+    )
 
 
 def apply_plan(plan: ReconcilePlan, client: OpenWebUI, state: State, today: str) -> None:
@@ -469,8 +489,13 @@ def apply_plan(plan: ReconcilePlan, client: OpenWebUI, state: State, today: str)
                 )
         if orphan.since is None:
             orphan.since = today
+        previous = state.entries.get(orphan.key)
         state.entries[orphan.key] = Entry(
-            orphan.kb.id, orphan.path, orphan.source, orphaned_since=orphan.since
+            orphan.kb.id,
+            orphan.path,
+            orphan.source,
+            orphaned_since=orphan.since,
+            model_id=previous.model_id if previous else None,
         )
     for key in plan.stale_keys:
         state.entries.pop(key, None)

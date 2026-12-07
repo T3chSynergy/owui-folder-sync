@@ -1,4 +1,4 @@
-"""Verwaiste Sammlungen auflisten und auf Wunsch eines Admins löschen.
+"""Verwaiste Sammlungen (samt ihrem Modell) auflisten und auf Wunsch eines Admins löschen.
 
 Verwaist ist eine Sammlung, deren Quellordner bzw. Bereich es nicht mehr gibt
 (``orphaned_since`` in ``state.json``). Der Sync löscht sie nie von sich aus;
@@ -30,6 +30,7 @@ class Orphan:
     since: str
     files: int | None
     exists: bool
+    model_id: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -53,6 +54,7 @@ def list_orphans(config: Config, owui: OpenWebUI) -> list[Orphan]:
                 since=e.orphaned_since,
                 files=kb.file_count if kb else None,
                 exists=kb is not None,
+                model_id=e.model_id,
             )
         )
     return sorted(out, key=lambda o: (o.since, o.name.lower()))
@@ -79,6 +81,10 @@ def delete_orphan(config: Config, owui: OpenWebUI, kb_id: str) -> str:
                 "was der letzte Gesamtlauf als verwaist gemeldet hat."
             )
         existed = owui.delete_knowledge(kb_id)
+        models = sorted({e.model_id for _, e in found if e.model_id})
+        for model_id in models:
+            if owui.delete_model(model_id):
+                log.info("Modell %s zur verwaisten Sammlung gelöscht", model_id)
         for key, _ in found:
             del state.entries[key]
         state.save(state_file)
@@ -93,5 +99,7 @@ def delete_orphan(config: Config, owui: OpenWebUI, kb_id: str) -> str:
         msg = f"Verwaiste Sammlung {kb_id} ({path}) in Open WebUI gelöscht."
     else:
         msg = f"Sammlung {kb_id} ({path}) gab es in Open WebUI nicht mehr; Eintrag entfernt."
+    if models:
+        msg += f" Modell {', '.join(models)} ebenfalls gelöscht."
     log.info(msg)
     return msg

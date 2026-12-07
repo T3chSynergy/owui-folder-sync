@@ -36,7 +36,7 @@ public sealed class PortalFactory : WebApplicationFactory<Program>
         using var conn = new SqliteConnection($"Data Source={Database}");
         conn.Open();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = File.ReadAllText(SchemaFile()) + "\nPRAGMA user_version = 2;";
+        cmd.CommandText = File.ReadAllText(SchemaFile()) + $"\nPRAGMA user_version = {OwuiFolderSync.Portal.Data.PortalStore.SchemaVersion};";
         cmd.ExecuteNonQuery();
     }
 

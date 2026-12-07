@@ -132,6 +132,50 @@ def test_orphan_is_deleted_only_on_request(env: Env, api: Api) -> None:
     assert "VERWAIST" not in again.out
 
 
+def test_model_from_template(env: Env, api: Api) -> None:
+    api.post(
+        "/api/v1/models/create",
+        {
+            "id": "it-vorlage",
+            "base_model_id": "it-grundmodell",
+            "name": "IT Vorlage",
+            "meta": {"description": "Fragen zu {name}"},
+            "params": {"system": "Antworte nur mit Wissen aus {name}."},
+            "access_grants": [],
+        },
+    )
+    env.put("Vertrieb/a.txt")
+    env.write_config([{**VERTRIEB, "model_template": "it-vorlage"}])
+    first = env.run("run")
+    assert first.code == ExitCode.OK, first.out
+    kb = api.managed()["IT Vertrieb"]
+    model = api.models()["IT Vertrieb"]
+    assert model["base_model_id"] == "it-grundmodell"
+    assert model["params"]["system"] == "Antworte nur mit Wissen aus IT Vertrieb."
+    assert model["meta"]["description"] == "Fragen zu IT Vertrieb"
+    assert [k["id"] for k in model["meta"]["knowledge"]] == [kb["id"]]
+    assert read_group_ids(model) == read_group_ids(kb)
+
+    # Wissen von Hand entfernt: wird wieder angehängt, der Rest bleibt
+    api.post(
+        "/api/v1/models/model/update",
+        {**model, "meta": {"knowledge": []}, "params": {"system": "eigener Prompt"}},
+    )
+    second = env.run("run")
+    assert second.code == ExitCode.OK, second.out
+    model = api.models()["IT Vertrieb"]
+    assert [k["id"] for k in model["meta"]["knowledge"]] == [kb["id"]]
+    assert model["params"]["system"] == "eigener Prompt"
+
+    # Verwaist und gelöscht: Modell verschwindet mit der Sammlung
+    env.put("Technik/Anlage-A/handbuch.txt")
+    env.write_config([TECHNIK])
+    assert env.run("run").code == ExitCode.WARNINGS
+    deleted = env.run("orphans", "--delete", kb["id"])
+    assert deleted.code == ExitCode.OK, deleted.out
+    assert "IT Vertrieb" not in api.models()
+
+
 def test_delete_guard_blocks_and_can_be_released(env: Env, api: Api) -> None:
     for i in range(10):
         env.put(f"Vertrieb/datei-{i}.txt")

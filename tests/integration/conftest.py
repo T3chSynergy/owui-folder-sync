@@ -11,7 +11,8 @@ Start (gleiches Image wie in GitHub Actions)::
 Ohne ``OWUI_TEST_URL`` werden die Tests übersprungen. Das erste Konto in einer
 frischen Open WebUI wird Admin; die Tests legen es bei Bedarf an und holen sich
 einen API-Key. Achtung: Die Tests löschen am Ende alle Sammlungen mit dem
-Namensanfang ``IT `` und alle Gruppen mit dem Präfix ``IT-``. Nie gegen
+Namensanfang ``IT ``, alle Gruppen mit dem Präfix ``IT-`` und alle Modelle mit
+den ID-Präfixen ``owui-folder-sync-`` und ``it-``. Nie gegen
 eine produktive Instanz laufen lassen.
 """
 
@@ -42,6 +43,7 @@ ADMIN = {
 GROUP_PREFIX = "IT-"
 HAND_PREFIX = "IT Hand"
 KB_PREFIX = "IT "
+MODEL_PREFIXES = ("owui-folder-sync-", "it-")
 
 pytestmark = pytest.mark.integration
 
@@ -119,6 +121,14 @@ class Api:
             if k["name"].startswith(KB_PREFIX) and not k["name"].startswith(HAND_PREFIX)
         }
 
+    def models(self) -> dict[str, dict[str, Any]]:
+        """Eigene Modelle der Tests (ID-Präfix), nach Name."""
+        return {
+            m["name"]: m
+            for m in self.get("/api/v1/models/all")
+            if m["id"].startswith(MODEL_PREFIXES)
+        }
+
     def groups(self) -> dict[str, dict[str, Any]]:
         return {g["name"]: g for g in self.get("/api/v1/groups/")}
 
@@ -167,6 +177,8 @@ class Api:
                 time.sleep(1)
 
     def cleanup(self) -> None:
+        for m in self.models().values():
+            self.post("/api/v1/models/model/delete", {"id": m["id"]})
         for kb in self.knowledge():
             if kb["name"].startswith(KB_PREFIX):
                 self.http.delete(f"/api/v1/knowledge/{kb['id']}/delete").raise_for_status()

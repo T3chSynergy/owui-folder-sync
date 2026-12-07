@@ -218,6 +218,9 @@ class Source(_Strict):
     Modus ``folder``: der Unterordner wird aus der einen Sammlung herausgefiltert.
     """
     description: NonEmptyStr | None = None
+    model_template: NonEmptyStr | None = None
+    """ID eines Modells in Open WebUI, nach dessen Vorbild je Sammlung ein eigenes Modell
+    mit der Sammlung als Wissen angelegt wird (danach pflegt der Sync nur Wissen und Rechte)."""
     hooks: Hooks | None = None
     adopt: NonEmptyStr | dict[NonEmptyStr, NonEmptyStr] | None = None
     """Vorhandene, von Hand angelegte Sammlung übernehmen (ID aus Open WebUI).

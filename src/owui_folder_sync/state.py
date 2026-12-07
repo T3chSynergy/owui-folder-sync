@@ -29,6 +29,8 @@ class Entry:
     path: str
     source: str
     orphaned_since: str | None = None
+    model_id: str | None = None
+    """Eigenes Modell aus ``model_template`` mit dieser Sammlung als Wissen."""
 
 
 class State:

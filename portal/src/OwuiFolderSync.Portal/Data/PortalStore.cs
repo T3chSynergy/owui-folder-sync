@@ -9,7 +9,7 @@ namespace OwuiFolderSync.Portal.Data;
 public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider time)
 {
     /// <summary>Schema-Version, die dieses Portal erwartet (siehe portal_schema.sql).</summary>
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     // Umlaute und Gedankenstriche lesbar speichern (nur für die Datenbank, nie in HTML ausgegeben)
     private static readonly JsonSerializerOptions Json = new()
@@ -88,10 +88,10 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         cmd.CommandText = """
             INSERT INTO areas (name, path, mode, description, read_groups, edit_groups, include, ignore,
                 exclude, disabled_subfolders, adopt, max_file_size, max_delete_ratio, delete_guard_min_files,
-                hook_before, hook_after, hook_timeout, enabled, created_at, updated_at, updated_by)
+                hook_before, hook_after, hook_timeout, model_template, enabled, created_at, updated_at, updated_by)
             VALUES ($name, $path, $mode, $description, $read_groups, $edit_groups, $include, $ignore,
                 $exclude, $disabled_subfolders, $adopt, $max_file_size, $max_delete_ratio, $delete_guard_min_files,
-                $hook_before, $hook_after, $hook_timeout, $enabled, $now, $now, $user);
+                $hook_before, $hook_after, $hook_timeout, $model_template, $enabled, $now, $now, $user);
             SELECT last_insert_rowid();
             """;
         BindArea(cmd, a);
@@ -115,7 +115,8 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
                 exclude = $exclude, disabled_subfolders = $disabled_subfolders, adopt = $adopt,
                 max_file_size = $max_file_size, max_delete_ratio = $max_delete_ratio,
                 delete_guard_min_files = $delete_guard_min_files, hook_before = $hook_before,
-                hook_after = $hook_after, hook_timeout = $hook_timeout, enabled = $enabled,
+                hook_after = $hook_after, hook_timeout = $hook_timeout, model_template = $model_template,
+                enabled = $enabled,
                 updated_at = $now, updated_by = $user
             WHERE id = $id
             """;
@@ -686,6 +687,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
                 Str(r, "subfolder"),
                 r.GetString(r.GetOrdinal("name")),
                 Str(r, "kb_id"),
+                Str(r, "model_id"),
                 Str(r, "status"),
                 Str(r, "message"),
                 r.GetInt32(r.GetOrdinal("added")),
@@ -762,6 +764,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         ["hook_before"] = a.HookBefore,
         ["hook_after"] = a.HookAfter,
         ["hook_timeout"] = a.HookTimeout,
+        ["model_template"] = Blank(a.ModelTemplate),
         ["enabled"] = a.Enabled,
     };
 
@@ -810,6 +813,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         cmd.Parameters.AddWithValue("$hook_before", (object?)Blank(a.HookBefore) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$hook_after", (object?)Blank(a.HookAfter) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$hook_timeout", (object?)a.HookTimeout ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$model_template", (object?)Blank(a.ModelTemplate)?.Trim() ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$enabled", a.Enabled ? 1 : 0);
     }
 
@@ -834,6 +838,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
             HookBefore = Str(r, "hook_before"),
             HookAfter = Str(r, "hook_after"),
             HookTimeout = (int?)Long(r, "hook_timeout"),
+            ModelTemplate = Str(r, "model_template"),
             Enabled = r.GetInt64(r.GetOrdinal("enabled")) != 0,
             CreatedAt = r.GetString(r.GetOrdinal("created_at")),
             UpdatedAt = r.GetString(r.GetOrdinal("updated_at")),

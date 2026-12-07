@@ -223,6 +223,41 @@ Jeder Quellordner hat einen stabilen Schlüssel: den normalisierten UNC-Pfad
 - Name und Beschreibung werden wie die Rechte deklarativ gesetzt: Ändert sich
   `name` in der Konfiguration, wird die Sammlung umbenannt, nicht neu angelegt.
 
+### Ein Modell je Sammlung (`model_template`)
+
+Optional bekommt jede Sammlung eines Eintrags bzw. Bereichs ein eigenes Modell
+in Open WebUI, damit sich Teams direkt „ihr“ Modell aussuchen können:
+
+```yaml
+  - name: "Technik – {subfolder}"
+    path: \\fs01\Technik\Doku
+    mode: subfolders
+    read_groups: ["OWUI-KB-Technik"]
+    model_template: "vorlage-technik"   # ID eines Modells in Open WebUI
+```
+
+- **Vorlage** ist ein normales Modell in Open WebUI (Arbeitsbereich → Modelle),
+  gebaut mit allem, was die Oberfläche bietet: Grundmodell, Systemprompt,
+  Parameter, Werkzeuge, Fähigkeiten, Vorschläge, Bild. Die Vorlage selbst am
+  besten nur für Admins freigeben. Sie muss auf einem Grundmodell beruhen.
+- **Anlegen** (einmalig je Sammlung): Kopie der Vorlage mit dem Namen der
+  Sammlung und der festen ID `owui-folder-sync-<Hash des Ordners>`. Im
+  Systemprompt und in der Beschreibung werden `{name}`, `{description}` und
+  `{subfolder}` ersetzt. Als Wissen hängt die Sammlung daran (zusätzlich zu
+  Wissen, das schon an der Vorlage hängt), die Leserechte sind die der Sammlung.
+- **Danach** prüft jeder Lauf nur noch, ob die Sammlung als Wissen angehängt ist
+  und die Rechte stimmen, und gleicht beides an. Name, Prompt, Parameter und
+  alles andere dürfen Fachbereiche in Open WebUI ändern; spätere Änderungen an
+  der Vorlage wirken nicht auf schon angelegte Modelle. Wird das Modell von Hand
+  gelöscht, legt der nächste Lauf es neu an.
+- **Vorlage entfernt:** Das Modell bleibt in Open WebUI, wird aber nicht mehr
+  gepflegt (Warnung im Lauf). **Sammlung verwaist:** Das Modell gehört weiter
+  dazu und wird mit `orphans --delete` bzw. im Portal unter „Verwaist“
+  zusammen mit der Sammlung gelöscht.
+- Fehlt die Vorlage oder schlägt etwas am Modell fehl, meldet der Lauf eine
+  Warnung (Ereignis 2012); die Sammlung selbst wird trotzdem synchronisiert.
+- Die Zuordnung Sammlung → Modell steht in `state.json` (und `portal.db`).
+
 ### Vorhandene Sammlungen übernehmen
 
 Gibt es für einen Ordner schon eine von Hand gepflegte Sammlung, kann das Tool
@@ -458,6 +493,7 @@ ist für Windows-Admins vertraut.
 | 2009 | Problem mit der Portal-Datenbank |
 | 2010 | Zeitsteuerung im Portal meldet sich nicht oder ein Auftrag wartet zu lange (`portal check-scheduler`) |
 | 2011 | In Open WebUI gibt es schon eine fremde Sammlung mit demselben Namen (es wird trotzdem eine eigene angelegt) |
+| 2012 | Modell aus der Modellvorlage nicht angelegt oder nicht angeglichen (z. B. Vorlage fehlt) |
 
 - **Alarmkanal:** Alarme laufen über eine kleine Schnittstelle (`alerts.Alerter`
   mit einer Methode `send`). Heute gehen sie ins Log und ins

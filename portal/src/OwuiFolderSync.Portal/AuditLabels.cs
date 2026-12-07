@@ -40,6 +40,7 @@ public static class AuditLabels
         ["hook_before"] = "Befehl davor",
         ["hook_after"] = "Befehl danach",
         ["hook_timeout"] = "Zeitlimit Befehle",
+        ["model_template"] = "Modellvorlage",
         ["enabled"] = "Eingeschaltet",
         ["target"] = "Ziel",
         ["time"] = "Uhrzeit",
