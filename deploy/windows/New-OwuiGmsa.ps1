@@ -174,4 +174,5 @@ if ($ReadGroupName) {
     Write-Host '    Nächster Schritt: Der Gruppe auf jedem Quellordner Leserechte geben'
     Write-Host '    (Freigabe: Lesen, NTFS: Lesen/Ausführen), siehe docs/installation-windows.md.'
 }
-Write-Host "    Danach auf dem Server: .\Install-OwuiFolderSync.ps1 -GmsaAccount '$account'"
+Write-Host "    Danach auf dem Server: Install-ADServiceAccount und Test-ADServiceAccount, dann die"
+Write-Host "    Installationsschritte mit -ServiceAccount '$account' (docs/installation-windows.md)."

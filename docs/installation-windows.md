@@ -20,11 +20,11 @@ Fehler oder für ein Update.
 | --- | --- | --- | --- |
 | 1. gMSA anlegen | Domänen-Admin | Domänencontroller oder Rechner mit RSAT | `New-OwuiGmsa.ps1` |
 | 2. Leserechte auf den Quellordnern | Fileserver-Admin | Fileserver | von Hand (Befehle unten) |
-| 3. Programm installieren | lokaler Admin | Sync-Server | `Install-OwuiFolderSync.ps1` |
+| 3. Programm installieren | lokaler Admin | Sync-Server | `Install-OwuiUv.ps1`, `Install-OwuiProgram.ps1`, `Initialize-OwuiDataDir.ps1`, `Register-OwuiSyncTasks.ps1` (nacheinander) |
 | 4. `config.yaml` anpassen | Admin | Sync-Server | Editor, `validate` |
 | 5. API-Key speichern | lokaler Admin | Sync-Server | `Set-OwuiApiKey.ps1` |
 | 6. Abnahme | Admin | Sync-Server | `Test-OwuiFolderSync.ps1` |
-| 7. Tägliche Aufgabe einschalten | lokaler Admin | Sync-Server | `Install-OwuiFolderSync.ps1 -EnableTask` |
+| 7. Tägliche Aufgabe einschalten | lokaler Admin | Sync-Server | `Register-OwuiSyncTasks.ps1 -EnableTask` |
 
 Ergebnis auf dem Server:
 
@@ -71,7 +71,7 @@ cd C:\Install\owui-folder-sync\deploy\windows
 ```
 
 Alle Skripte haben eine eingebaute Hilfe, z. B.
-`Get-Help .\Install-OwuiFolderSync.ps1 -Full`.
+`Get-Help .\Install-OwuiProgram.ps1 -Full`.
 
 ## Schritt 1: gMSA im AD anlegen
 
@@ -131,32 +131,38 @@ Hinweise:
 
 ## Schritt 3: Programm installieren
 
-Auf dem Sync-Server als lokaler Admin:
+Auf dem Sync-Server als lokaler Admin. Zuerst das gMSA auf dem Server
+installieren und prüfen (Modul ActiveDirectory bzw. Feature
+`RSAT-AD-PowerShell`):
 
 ```powershell
-.\Install-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$'
+Install-ADServiceAccount gmsa-owuisync
+Test-ADServiceAccount gmsa-owuisync   # muss True liefern
 ```
 
-Das Skript
+Dann vier Skripte nacheinander. Jedes macht einen Schritt, zeigt, was es wohin
+schreibt, und nennt am Ende den nächsten Aufruf:
 
-1. installiert das gMSA auf dem Server und prüft es (`Install-ADServiceAccount`,
-   `Test-ADServiceAccount`; fehlt das Modul ActiveDirectory, wird das Feature
-   `RSAT-AD-PowerShell` nachinstalliert),
-2. gibt dem gMSA lokal das Recht **„Anmelden als Batchauftrag“**,
-3. legt die Ordner an und setzt die Rechte (Tabelle oben),
-4. lädt uv in der gepinnten Version von GitHub und prüft die SHA-256-Prüfsumme,
-5. kopiert den Quellstand nach `C:\Program Files\owui-folder-sync\app` und
-   installiert Python 3.14 und die Abhängigkeiten **exakt laut `uv.lock`** in
-   eine eigene virtuelle Umgebung (ohne Entwicklungswerkzeuge),
-6. legt `config.yaml` aus `config.example.yaml` an, falls es sie noch nicht gibt
-   (eine vorhandene Datei bleibt unverändert),
-7. registriert die Ereignisquelle `owui-folder-sync` im Anwendungsprotokoll,
-8. legt die beiden geplanten Aufgaben unter dem gMSA an. Die tägliche Aufgabe
-   bleibt zunächst **deaktiviert**.
+```powershell
+$install = 'C:\Program Files\owui-folder-sync'
+$data    = 'C:\ProgramData\owui-folder-sync'
+$konto   = 'FIRMA\gmsa-owuisync$'
 
-Weitere Parameter: `-DailyAt '03:30'` (Uhrzeit), `-UvZip` (uv ohne Download),
-`-InstallDir`/`-DataDir` (andere Ordner; dann auch `api_key_file` in
-`config.yaml` anpassen).
+.\Install-OwuiUv.ps1          -InstallDir $install
+.\Install-OwuiProgram.ps1     -InstallDir $install
+.\Initialize-OwuiDataDir.ps1  -InstallDir $install -DataDir $data -ServiceAccount $konto
+.\Register-OwuiSyncTasks.ps1  -InstallDir $install -DataDir $data -ServiceAccount $konto
+```
+
+| Skript | Was es tut |
+| --- | --- |
+| `Install-OwuiUv.ps1` | lädt uv (Paketmanager für Python) in der gepinnten Version von GitHub, prüft die SHA-256-Prüfsumme, legt `uv.exe` nach `$install\bin`. Ohne GitHub: `-UvZip`. |
+| `Install-OwuiProgram.ps1` | kopiert den Quellstand nach `$install\app`, lässt uv Python 3.14 nach `$install\python` und die Abhängigkeiten **exakt laut `uv.lock`** nach `$install\venv` installieren (ohne Entwicklungswerkzeuge). |
+| `Initialize-OwuiDataDir.ps1` | legt den Datenordner an und setzt die Rechte (Tabelle oben), legt `config.yaml` aus `config.example.yaml` an (eine vorhandene bleibt unverändert), registriert die Ereignisquelle `owui-folder-sync`, gibt dem Konto lokal **„Anmelden als Batchauftrag“**. |
+| `Register-OwuiSyncTasks.ps1` | legt die beiden geplanten Aufgaben unter dem Konto an. Die tägliche bleibt zunächst **deaktiviert**. `-DailyAt '03:30'` ändert die Uhrzeit. Ein normales Konto (ohne `$`) fragt nach dem Kennwort. |
+
+Andere Ordner als die Vorgabe sind möglich; dann `api_key_file` in
+`config.yaml` anpassen.
 
 > **Recht „Anmelden als Batchauftrag“ per GPO:** Wird dieses Recht in der Domäne
 > per Gruppenrichtlinie vergeben, überschreibt die GPO die lokale Einstellung
@@ -260,13 +266,13 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
 ### A. Installation
 
 - [ ] A1 `New-OwuiGmsa.ps1` ohne Fehler, Konto und Gruppe im AD vorhanden.
-- [ ] A2 `Install-OwuiFolderSync.ps1` ohne Fehler, `Test-ADServiceAccount` erfolgreich.
+- [ ] A2 `Test-ADServiceAccount` erfolgreich, die vier Installationsskripte ohne Fehler.
 - [ ] A3 `Test-OwuiFolderSync.ps1` zeigt keine FEHLER (WARNUNG für die noch
       deaktivierte tägliche Aufgabe ist erwartet).
 - [ ] A4 Rechte auf `C:\ProgramData\owui-folder-sync`: nur SYSTEM,
       Administratoren und das gMSA (Spalte „Rechte Datenordner“).
-- [ ] A5 Erneuter Aufruf von `Install-OwuiFolderSync.ps1` läuft ohne Fehler
-      durch und ändert `config.yaml` nicht (Idempotenz).
+- [ ] A5 Erneuter Aufruf der vier Skripte läuft ohne Fehler durch und ändert
+      `config.yaml` nicht (Idempotenz).
 
 ### B. Fileserver und UNC-Pfade
 
@@ -337,7 +343,7 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
       umstellen, `validate`, `Set-OwuiApiKey.ps1` mit dem Produktiv-Key, dann
       `-RunPlan` und Ergebnis mit dem Fachbereich durchsehen.
 - [ ] F2 Tägliche Aufgabe einschalten:
-      `.\Install-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$' -EnableTask`
+      `.\Register-OwuiSyncTasks.ps1 -InstallDir $install -DataDir $data -ServiceAccount $konto -EnableTask`
 - [ ] F3 In der Aufgabenplanung steht „Nächste Laufzeit“ zur geplanten Uhrzeit;
       am nächsten Morgen „Letztes Ergebnis“ 0 (oder 1) und Ereignis 1000/1001.
 
@@ -372,21 +378,23 @@ API-Key und die Einträge im Ereignisprotokoll. Ob owui-folder-sync die echte AP
 von Open WebUI richtig bedient, prüft der Integrationstest gegen Open WebUI in
 Docker.
 
-Den Testmodus mit `-ServiceAccountCredential` (bzw. `-ServiceAccount` bei
-`Test-OwuiFolderSync.ps1`) kann man auch auf einem Test-Server ohne gMSA
-verwenden. Für den Betrieb ist er nicht gedacht: Das Kennwort liegt dann in der
+Ein normales Konto mit Kennwort (`-ServiceAccount 'FIRMA\svc-owui-sync'`, bei
+`Set-OwuiApiKey.ps1` `-ServiceAccountCredential`) kann man auf einem
+Test-Server ohne gMSA verwenden, siehe [test-ohne-gmsa.md](test-ohne-gmsa.md). Für den Betrieb ist er nicht gedacht: Das Kennwort liegt dann in der
 Aufgabenplanung und wechselt nicht automatisch.
 
 ## Update
 
-Neuen Stand des Repositorys entpacken und das Installationsskript erneut
-ausführen:
+Neuen Stand des Repositorys entpacken und das Programm aktualisieren (uv nur,
+wenn sich dessen Version geändert hat; das Skript meldet sonst „bereits
+installiert“):
 
 ```powershell
-.\Install-OwuiFolderSync.ps1 -GmsaAccount 'FIRMA\gmsa-owuisync$'
+.\Install-OwuiUv.ps1      -InstallDir $install
+.\Install-OwuiProgram.ps1 -InstallDir $install
 ```
 
-Es bricht ab, wenn gerade eine Synchronisation läuft. `config.yaml`, API-Key,
+`Install-OwuiProgram.ps1` bricht ab, wenn gerade eine Synchronisation läuft. `config.yaml`, API-Key,
 Zustand und Logs bleiben erhalten, der Zustand der täglichen Aufgabe (aktiv oder
 nicht) ebenfalls. Danach `-RunPlan` ausführen. Vor größeren Updates
 (insbesondere einer neuen oikb-Version) die Abnahme auf dem Test-Server

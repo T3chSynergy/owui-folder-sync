@@ -6,7 +6,7 @@
 
 .DESCRIPTION
     Auszuführen als lokaler Administrator auf dem Server, auf dem
-    owui-folder-sync bereits installiert ist (Install-OwuiFolderSync.ps1). Das
+    owui-folder-sync bereits installiert ist (Schritte 1 bis 4, siehe docs). Das
     Portal läuft unter demselben Dienstkonto wie der Sync: Es liest die Ordner,
     schreibt portal.db und ist zugleich der Sync-Dienst. Seine Zeitsteuerung
     legt Aufträge aus den Zeitplänen an und startet owui-folder-sync als eigenen
@@ -50,7 +50,7 @@
 
 .PARAMETER ServiceAccountCredential
     Normales Konto mit Kennwort, z. B. (Get-Credential 'FIRMA\svc-owui-sync').
-    Muss dasselbe Konto sein wie bei Install-OwuiFolderSync.ps1.
+    Muss dasselbe Konto sein wie bei Initialize-OwuiDataDir.ps1.
 
 .PARAMETER PortalPath
     Ordner mit dem veröffentlichten Portal (enthält OwuiFolderSync.Portal.dll).
@@ -150,7 +150,7 @@ $configFile = Join-Path $DataDir 'config.yaml'
 $database = Join-Path $DataDir 'portal.db'
 $settingsFile = Join-Path $portalDir 'appsettings.Production.json'
 if (-not (Test-Path -LiteralPath $toolExe)) {
-    throw "owui-folder-sync ist nicht installiert ($toolExe fehlt). Zuerst Install-OwuiFolderSync.ps1 ausführen."
+    throw "owui-folder-sync ist nicht installiert ($toolExe fehlt). Zuerst Install-OwuiUv.ps1 und Install-OwuiProgram.ps1 ausführen."
 }
 
 # 0. Konto ---------------------------------------------------------------------

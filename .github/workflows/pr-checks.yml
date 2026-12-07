@@ -300,12 +300,23 @@ jobs:
             -ReadAccess "$env:COMPUTERNAME\$env:SVC_USER" -FullAccess '*S-1-5-32-544' | Out-Null
           Get-ChildItem -Recurse "\\localhost\$env:SHARE_NAME" | Select-Object FullName | Format-Table -AutoSize
 
-      - name: Install-OwuiFolderSync.ps1 mit lokalem Dienstkonto
+      - name: Installation in vier Schritten mit lokalem Dienstkonto
         run: |
           $ErrorActionPreference = 'Stop'
+          $installDir = Join-Path $env:ProgramFiles 'owui-folder-sync'
+          $account = ".\$env:SVC_USER"
           $pw = ConvertTo-SecureString $env:SVC_PASSWORD -AsPlainText -Force
-          $cred = New-Object Management.Automation.PSCredential ".\$env:SVC_USER", $pw
-          & ./deploy/windows/Install-OwuiFolderSync.ps1 -ServiceAccountCredential $cred
+          $cred = New-Object Management.Automation.PSCredential $account, $pw
+          & ./deploy/windows/Install-OwuiUv.ps1 -InstallDir $installDir
+          & ./deploy/windows/Install-OwuiProgram.ps1 -InstallDir $installDir
+          & ./deploy/windows/Initialize-OwuiDataDir.ps1 -InstallDir $installDir -DataDir $env:DATA_DIR `
+            -ServiceAccount $account
+          & ./deploy/windows/Register-OwuiSyncTasks.ps1 -InstallDir $installDir -DataDir $env:DATA_DIR `
+            -ServiceAccount $account -Credential $cred
+
+          # Erneut ausgefuehrt: uv bleibt, Programm wird aktualisiert (idempotent)
+          & ./deploy/windows/Install-OwuiUv.ps1 -InstallDir $installDir
+          & ./deploy/windows/Install-OwuiProgram.ps1 -InstallDir $installDir
 
           # Ergebnis prüfen: Aufgaben laufen unter dem Dienstkonto, tägliche Aufgabe noch aus
           foreach ($name in 'Synchronisation', 'Probelauf') {

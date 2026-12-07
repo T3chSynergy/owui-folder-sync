@@ -36,8 +36,8 @@
     Das gMSA, z. B. "FIRMA\gmsa-owuisync$".
 
 .PARAMETER ServiceAccountCredential
-    Nur für Tests: normales Konto mit Kennwort statt des gMSA (siehe
-    Install-OwuiFolderSync.ps1). Die einmalige Aufgabe läuft dann unter diesem
+    Normales Konto mit Kennwort statt des gMSA (siehe
+    Register-OwuiSyncTasks.ps1). Die einmalige Aufgabe läuft dann unter diesem
     Konto, der Key ist mit dessen DPAPI-Schlüssel verschlüsselt.
 
 .PARAMETER ApiKey
@@ -156,7 +156,7 @@ else {
 }
 
 if (-not (Test-Path -LiteralPath $DataDir)) {
-    throw "$DataDir fehlt. Bitte zuerst Install-OwuiFolderSync.ps1 ausführen."
+    throw "$DataDir fehlt. Bitte zuerst Initialize-OwuiDataDir.ps1 ausführen."
 }
 $keyDir = Split-Path -Parent $KeyFile
 if (-not (Test-Path -LiteralPath $keyDir)) {
@@ -191,7 +191,7 @@ function Save-KeyForGmsa([string] $ProgramDir) {
     Write-OwuiStep "API-Key mit DPAPI für $($svc.Account) speichern"
     $selfScript = Join-Path $ProgramDir 'app\deploy\windows\Set-OwuiApiKey.ps1'
     if (-not (Test-Path -LiteralPath $selfScript)) {
-        throw "$selfScript fehlt. Bitte zuerst Install-OwuiFolderSync.ps1 ausführen."
+        throw "$selfScript fehlt. Bitte zuerst Install-OwuiProgram.ps1 ausführen."
     }
     $transfer = Join-Path $DataDir ('api-key-uebergabe-' + [guid]::NewGuid().ToString('N') + '.tmp')
     $taskName = 'API-Key speichern (einmalig)'

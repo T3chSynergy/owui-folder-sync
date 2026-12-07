@@ -128,7 +128,7 @@ if (Test-OwuiBatchLogonRight -Sid $svc.Sid) {
     Add-Result -Check 'Anmelden als Batchauftrag' -Status 'OK' -Detail 'lokal vergeben'
 }
 else {
-    Add-Result -Check 'Anmelden als Batchauftrag' -Status 'FEHLER' -Detail 'fehlt (Install-OwuiFolderSync.ps1 erneut ausführen bzw. GPO prüfen)'
+    Add-Result -Check 'Anmelden als Batchauftrag' -Status 'FEHLER' -Detail 'fehlt (Initialize-OwuiDataDir.ps1 erneut ausführen bzw. GPO prüfen)'
 }
 
 # Programm und Konfiguration --------------------------------------------------
@@ -187,7 +187,7 @@ if ([System.Diagnostics.EventLog]::SourceExists($defaults.EventSource)) {
     }
 }
 else {
-    Add-Result -Check 'Ereignisquelle' -Status 'FEHLER' -Detail 'nicht registriert (Install-OwuiFolderSync.ps1)'
+    Add-Result -Check 'Ereignisquelle' -Status 'FEHLER' -Detail 'nicht registriert (Initialize-OwuiDataDir.ps1)'
 }
 
 # Geplante Aufgaben -----------------------------------------------------------
@@ -197,7 +197,7 @@ $portalConfigured = (Test-Path -LiteralPath $configFile) -and
 foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     $task = Get-ScheduledTask -TaskPath $defaults.TaskPath -TaskName $name -ErrorAction SilentlyContinue
     if (-not $task) {
-        Add-Result -Check "Aufgabe $name" -Status 'FEHLER' -Detail 'fehlt (Install-OwuiFolderSync.ps1)'
+        Add-Result -Check "Aufgabe $name" -Status 'FEHLER' -Detail 'fehlt (Register-OwuiSyncTasks.ps1)'
         continue
     }
     $user = $task.Principal.UserId
@@ -220,7 +220,7 @@ foreach ($name in $defaults.RunTaskName, $defaults.PlanTaskName) {
     if (-not $sameUser) { $status = 'FEHLER'; $detail += ' (falsches Konto)' }
     elseif ($name -eq $defaults.RunTaskName -and $task.State -eq 'Disabled') {
         if ($portalConfigured) { $detail += ' (die täglichen Läufe startet die Zeitsteuerung im Portal)' }
-        else { $status = 'WARNUNG'; $detail += ' (vor Inbetriebnahme mit -EnableTask einschalten)' }
+        else { $status = 'WARNUNG'; $detail += ' (vor Inbetriebnahme mit Register-OwuiSyncTasks.ps1 -EnableTask einschalten)' }
     }
     Add-Result -Check "Aufgabe $name" -Status $status -Detail $detail
 }

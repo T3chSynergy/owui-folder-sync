@@ -219,7 +219,8 @@ installieren:
 ```powershell
 cd C:\Temp\owui-folder-sync\deploy\windows
 $cred = Get-Credential 'FIRMA\svc-owui-sync'
-.\Install-OwuiFolderSync.ps1 -ServiceAccountCredential $cred
+.\Install-OwuiUv.ps1 -InstallDir 'C:\Program Files\owui-folder-sync'
+.\Install-OwuiProgram.ps1 -InstallDir 'C:\Program Files\owui-folder-sync'
 .\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred `
     -PortalPath C:\Temp\owui-portal -HostName owui-sync.firma.local `
     -CertificateThumbprint <Fingerabdruck> -AdminGroups 'FIRMA\OWUI-Sync-Admins'
@@ -238,7 +239,7 @@ Programmdateien und lässt die Einstellungen stehen.
 Das Portal läuft unter **demselben Dienstkonto** wie der Sync, denn es startet
 ihn: Der Sync läuft unter dem Konto des App-Pools und liest den API-Key per DPAPI
 aus dessen Benutzerprofil. Das Konto braucht Leserechte auf den Ordnern und
-Schreibrechte im Datenordner (beides vergibt `Install-OwuiFolderSync.ps1`).
+Schreibrechte im Datenordner (Lesegruppe bzw. `Initialize-OwuiDataDir.ps1`).
 
 ### Kerberos (SPN)
 
@@ -293,16 +294,17 @@ Domänenkonto mit Kennwort** (z. B. `FIRMA\svc-owui-sync`). Das Konto braucht:
 Das Kennwort steht danach in der Aufgabenplanung (Synchronisation, Probelauf,
 Ueberwachung) und im App-Pool.
 **Bei einem Kennwortwechsel** beide Skripte mit dem neuen Kennwort erneut
-ausführen (`Install-OwuiFolderSync.ps1` und `Install-OwuiPortal.ps1`, jeweils
-`-ServiceAccountCredential`). Den API-Key muss man dabei nicht neu speichern:
+ausführen (`Register-OwuiSyncTasks.ps1` mit `-Credential` und
+`Install-OwuiPortal.ps1` mit `-ServiceAccountCredential`). Den API-Key muss man dabei nicht neu speichern:
 DPAPI bleibt bei einem regulären Kennwortwechsel lesbar (nicht aber, wenn ein
 Admin das Kennwort zurücksetzt; dann `Set-OwuiApiKey.ps1` erneut ausführen).
 
 ## Umstieg auf gMSA
 
 Später übernimmt ein gMSA das normale Konto. Alle Skripte kennen beide
-Varianten (`-GmsaAccount` statt `-ServiceAccountCredential`); Daten, Bereiche
-und Verlauf bleiben erhalten. Ablauf:
+Varianten (gMSA-Name mit `$` bzw. `-GmsaAccount` statt
+`-ServiceAccountCredential`); Daten, Bereiche und Verlauf bleiben erhalten.
+Ablauf:
 
 1. **gMSA anlegen** (Domänen-Admin), mit Abrufrecht für den Server:
    `.\New-OwuiGmsa.ps1 -Name gmsa-owuisync -ComputerName <Server>`; Server neu starten
@@ -310,9 +312,10 @@ und Verlauf bleiben erhalten. Ablauf:
 2. **Leserechte** auf den Quellordnern für das gMSA vergeben (am einfachsten
    über die Lesegruppe aus `New-OwuiGmsa.ps1`, in die auch das alte Konto
    gehört). Prüfen, dass das gMSA alle Ordner der Bereiche lesen kann.
-3. **Sync umstellen**: `.\Install-OwuiFolderSync.ps1 -GmsaAccount
-   'FIRMA\gmsa-owuisync$'`. Das trägt das gMSA in die Aufgaben ein und gibt
-   ihm die Rechte auf dem Datenordner.
+3. **Sync umstellen**: `Install-ADServiceAccount gmsa-owuisync`, dann
+   `.\Initialize-OwuiDataDir.ps1` und `.\Register-OwuiSyncTasks.ps1` mit
+   `-ServiceAccount 'FIRMA\gmsa-owuisync$'`. Das gibt dem gMSA die Rechte auf
+   dem Datenordner und trägt es in die Aufgaben ein.
 4. **API-Key neu speichern**: `.\Set-OwuiApiKey.ps1 -GmsaAccount
    'FIRMA\gmsa-owuisync$'`. Der alte Key ist per DPAPI an das alte Konto
    gebunden und für das gMSA nicht lesbar.
