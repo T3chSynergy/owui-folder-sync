@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import truststore
 
 from owui_folder_sync import cli
 from owui_folder_sync.exitcodes import ExitCode
@@ -25,7 +26,7 @@ def test_validate_ok(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_main_uses_system_trust_store(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[bool] = []
-    monkeypatch.setattr(cli.truststore, "inject_into_ssl", lambda: calls.append(True))
+    monkeypatch.setattr(truststore, "inject_into_ssl", lambda: calls.append(True))
     assert cli.main(["--config", EXAMPLE, "validate"]) == ExitCode.OK
     assert calls == [True]
 
