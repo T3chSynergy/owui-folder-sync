@@ -230,6 +230,45 @@ def test_lost_state_is_restored_from_portal_db(env: Env, mock_url: str) -> None:
     assert [k["id"] for k in after] == [before[0]["id"]]  # keine zweite Sammlung
 
 
+def _orphans(config: Path) -> list[dict[str, Any]]:
+    code, out = _run(config, "orphans", "--json")
+    assert code == ExitCode.OK, out
+    # Die Attrappe protokolliert Anfragen ebenfalls auf stdout
+    [line] = [x for x in out.splitlines() if x.startswith("[")]
+    result: list[dict[str, Any]] = json.loads(line)
+    return result
+
+
+def test_orphans_are_listed_and_deleted_only_on_request(env: Env, mock_url: str) -> None:
+    env.write("A/x.md")
+    env.write("B/y.md")
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder")
+    b = env.add_area(name="B", path=str(env.share / "B"), mode="folder")
+    assert _run(env.config, "run")[0] == ExitCode.OK
+    ids = {k["name"]: k["id"] for k in httpx.get(f"{mock_url}/_mock/state").json()["knowledge"]}
+
+    assert _orphans(env.config) == []
+
+    with env.conn() as conn:
+        conn.execute("DELETE FROM areas WHERE id = ?", (b,))
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.WARNINGS, out
+    [orphan] = _orphans(env.config)
+    assert (orphan["kb_id"], orphan["name"], orphan["files"]) == (ids["B"], "B", 1)
+    assert orphan["exists"] and orphan["since"]
+
+    # Nur verwaiste Sammlungen lassen sich löschen
+    code, _ = _run(env.config, "orphans", "--delete", ids["A"])
+    assert code == ExitCode.PARTIAL_FAILURE
+    code, out = _run(env.config, "orphans", "--delete", ids["B"])
+    assert code == ExitCode.OK, out
+    assert "gelöscht" in out
+    names = [k["name"] for k in httpx.get(f"{mock_url}/_mock/state").json()["knowledge"]]
+    assert names == ["A"]
+    assert _orphans(env.config) == []
+    assert _run(env.config, "run")[0] == ExitCode.OK
+
+
 def test_invalid_area_is_skipped_and_blocks_orphan_marking(env: Env, mock_url: str) -> None:
     env.write("A/x.md")
     env.write("B/y.md")

@@ -234,6 +234,7 @@ public sealed class PortalTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/protokoll")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/zeitplaene")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/zeitplan")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/verwaist")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await Admin().GetAsync("/admin/bereich")).StatusCode);
     }
 
@@ -283,6 +284,50 @@ public sealed class PortalTests : IDisposable
         Assert.Null(a.HookBefore);
         var audit = Store.AuditLog(a.Id, 10);
         Assert.Contains(audit, e => e.Action == "area.update" && e.Details!.Contains("hook_before"));
+    }
+
+    [Fact]
+    public async Task Changing_mode_asks_for_confirmation()
+    {
+        var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
+        await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(path, ("Form.Adopt", "")));
+        var a = Assert.Single(Store.ListAreas());
+
+        var form = AreaForm(path, ("Form.Adopt", ""), ("Form.Mode", "subfolders"), ("Form.Name", "Vertrieb – {subfolder}"));
+        var res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}", form);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Contains("Bitte bestätigen", await res.Content.ReadAsStringAsync());
+        Assert.Equal("folder", Store.GetArea(a.Id)!.Mode);
+
+        res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}",
+            [.. form, new("Form.ConfirmMove", "true")]);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.Equal("subfolders", Store.GetArea(a.Id)!.Mode);
+
+        // Andere Änderungen brauchen keine Bestätigung
+        res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}",
+            [.. form.Where(kv => kv.Key != "Form.Description"), new("Form.Description", "neu")]);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_deletes_orphan_only_with_confirmation()
+    {
+        _factory.Cli.Orphans.Add(("kb-alt", "Vertrieb – Alt", "\\\\fs01\\Vertrieb\\Alt"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await Editor().GetAsync("/admin/verwaist")).StatusCode);
+        var page = await Admin().GetStringAsync("/admin/verwaist");
+        Assert.Contains("Vertrieb – Alt", page);
+
+        await Forms.PostAsync(Admin(), "/admin/verwaist", "/admin/verwaist?handler=Delete",
+            [new("kbId", "kb-alt"), new("name", "Vertrieb – Alt")]);
+        Assert.DoesNotContain("orphans --delete kb-alt", _factory.Cli.Calls);
+
+        var res = await Forms.PostAsync(Admin(), "/admin/verwaist", "/admin/verwaist?handler=Delete",
+            [new("kbId", "kb-alt"), new("name", "Vertrieb – Alt"), new("confirm", "true")]);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.Contains("orphans --delete kb-alt", _factory.Cli.Calls);
+        Assert.Contains(Store.AuditLog(null, 10), e => e.Action == "orphan.delete" && e.Details!.Contains("kb-alt"));
+        Assert.Contains("Keine verwaisten Sammlungen", await Admin().GetStringAsync("/admin/verwaist"));
     }
 
     [Fact]

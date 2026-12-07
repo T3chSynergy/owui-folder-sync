@@ -31,7 +31,7 @@
     <textarea asp-for="Form.Description" rows="2"></textarea>
 
     <label class="check"><input type="checkbox" asp-for="Form.Enabled" /> Bereich eingeschaltet</label>
-    <p class="small">Ausgeschaltet: Der Sync lässt den Bereich aus und markiert seine Sammlungen als „verwaist“ (sie werden nicht gelöscht).</p>
+    <p class="small">Ausgeschaltet: Der Sync lässt den Bereich aus und markiert seine Sammlungen als „verwaist“ (sie werden nicht gelöscht). Ordner oder Modus ändern: Es entstehen neue Sammlungen, die bisherigen werden verwaist.</p>
 </section>
 
 <section>
@@ -112,6 +112,14 @@
     @foreach (var e in Model.ErrorsFor("HookTimeout")) { <p class="field-error">@e</p> }
 </section>
 
+@if (Model.MoveWarning is not null)
+{
+    <section class="danger">
+        <h2>Bitte bestätigen</h2>
+        <p>@Model.MoveWarning</p>
+        <label class="check"><input type="checkbox" asp-for="Form.ConfirmMove" /> Verstanden, trotzdem speichern</label>
+    </section>
+}
 <button type="submit">Speichern</button>
 @if (Model.CheckAvailable)
 {
@@ -129,7 +137,7 @@
 {
     <section class="danger">
         <h2>Bereich löschen</h2>
-        <p>Die Wissenssammlungen bleiben in Open WebUI erhalten und werden beim nächsten Lauf als „verwaist“ markiert. Verlauf und Aufträge des Bereichs werden gelöscht.</p>
+        <p>Die Wissenssammlungen bleiben in Open WebUI erhalten und werden beim nächsten Lauf als „verwaist“ markiert; löschen lassen sie sich danach unter „Verwaist“. Verlauf und Aufträge des Bereichs werden gelöscht.</p>
         <form method="post" asp-page-handler="Delete" asp-route-id="@Model.Id" onsubmit="return confirm('Bereich wirklich löschen?')">
             <button type="submit" class="danger">Bereich löschen</button>
         </form>

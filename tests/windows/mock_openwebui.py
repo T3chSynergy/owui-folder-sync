@@ -173,9 +173,12 @@ class Api:
             return 200, self._knowledge(method, m.group(2) or "", target, body)
         raise ApiError(404, f"Nicht nachgebildet: {method} {path}")
 
-    def _knowledge(self, method: str, sub: str, kb: Knowledge, body: Any) -> Any:
+    def _knowledge(self, method: str, sub: str, kb: Knowledge, body: Any) -> Any:  # noqa: PLR0911
         if (method, sub) == ("GET", ""):
             return kb.to_api()
+        if (method, sub) == ("DELETE", "/delete"):
+            del self.s.knowledge[kb.id]
+            return True
         if (method, sub) == ("POST", "/update"):
             kb.name = body["name"]
             kb.description = body.get("description") or ""
@@ -320,6 +323,9 @@ def make_handler(state: MockState) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             self._dispatch("POST")
+
+        def do_DELETE(self) -> None:
+            self._dispatch("DELETE")
 
     return Handler
 

@@ -108,6 +108,30 @@ def test_lifecycle_create_rights_orphan(env: Env, api: Api) -> None:
     assert "IT Technik – Anlage-B: VERWAIST" not in fifth.out
 
 
+def test_orphan_is_deleted_only_on_request(env: Env, api: Api) -> None:
+    env.put("Vertrieb/a.txt")
+    env.put("Technik/Anlage-A/handbuch.txt")
+    env.write_config([VERTRIEB, TECHNIK])
+    assert env.run("run").code == ExitCode.OK
+    api.wait_processed()
+    kbs = api.managed()
+
+    env.write_config([TECHNIK])
+    assert "IT Vertrieb: VERWAIST seit " in env.run("run").out
+    assert "IT Vertrieb" in api.managed()  # nicht von sich aus gelöscht
+    listed = env.run("orphans")
+    assert kbs["IT Vertrieb"]["id"] in listed.out, listed.out
+
+    refused = env.run("orphans", "--delete", kbs["IT Technik – Anlage-A"]["id"])
+    assert refused.code == ExitCode.PARTIAL_FAILURE
+    deleted = env.run("orphans", "--delete", kbs["IT Vertrieb"]["id"])
+    assert deleted.code == ExitCode.OK, deleted.out
+    assert set(api.managed()) == {"IT Technik – Anlage-A"}
+    again = env.run("run")
+    assert again.code == ExitCode.OK, again.out
+    assert "VERWAIST" not in again.out
+
+
 def test_delete_guard_blocks_and_can_be_released(env: Env, api: Api) -> None:
     for i in range(10):
         env.put(f"Vertrieb/datei-{i}.txt")

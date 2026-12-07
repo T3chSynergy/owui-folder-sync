@@ -27,7 +27,7 @@ sich nur die Datenbank `portal.db`; das Portal ruft Open WebUI nie selbst auf.
 
 | Rolle | Wer | Darf |
 | --- | --- | --- |
-| Admin | Mitglieder der Gruppen in `Portal:AdminGroups` | alle Bereiche anlegen, ändern, löschen; Windows-Gruppen, Lesegruppen, Befehle davor/danach, Löschschutz, `adopt`; Zeitpläne, Gesamtlauf starten, alle Aufträge abbrechen; Verlauf aller Läufe und Änderungsprotokoll |
+| Admin | Mitglieder der Gruppen in `Portal:AdminGroups` | alle Bereiche anlegen, ändern, löschen; Windows-Gruppen, Lesegruppen, Befehle davor/danach, Löschschutz, `adopt`; Zeitpläne, Gesamtlauf starten, alle Aufträge abbrechen; verwaiste Sammlungen löschen; Verlauf aller Läufe und Änderungsprotokoll |
 | Bearbeiter | Mitglieder der **Bearbeiter-Gruppen** eines Bereichs | nur ihre Bereiche: Unterordner an/aus, Dateitypen, Ausschlussliste, Vorschau, Sofort-Replikation und deren Abbruch, Zeitpläne und Verlauf des Bereichs ansehen |
 | alle anderen | angemeldete Windows-Benutzer | sehen eine leere Übersicht |
 
@@ -72,8 +72,18 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
   Einträgen aus `config.yaml`. Ein ungültiger Bereich (z. B. nach einer
   Änderung an `config.yaml`) wird vom Sync übersprungen (Ereignis 2007); in
   diesem Lauf werden dann keine Sammlungen als verwaist markiert.
+- **Ordner oder Modus ändern** (nur Admins): Die Sammlungen gehören dann zu
+  anderen Ordnern. Beim nächsten Lauf entstehen neue Sammlungen (alles wird neu
+  hochgeladen und indexiert), die bisherigen werden verwaist. Das Portal zeigt
+  das vor dem Speichern an und speichert erst nach Bestätigung.
 - **Löschen**: Der Bereich verschwindet aus dem Portal, seine Sammlungen
   bleiben in Open WebUI und werden beim nächsten Lauf als verwaist markiert.
+- **Verwaiste Sammlungen** (`/admin/verwaist`, Menü „Verwaist“): Liste aller
+  verwaisten Sammlungen (auch aus `config.yaml`) mit Ordner, Datum und
+  Dateizahl. Ein Admin löscht eine davon samt Dateien in Open WebUI, nachdem er
+  „Endgültig löschen“ angekreuzt hat (ruft `owui-folder-sync orphans --delete`
+  auf, Eintrag im Änderungsprotokoll). Läuft gerade eine Replikation, wird das
+  Löschen abgewiesen und kann danach wiederholt werden.
 
 ## Befehle vor und nach der Replikation
 
@@ -192,7 +202,8 @@ tägliche Aufgabe.
   und Link in Open WebUI (`Portal:OpenWebUiUrl`).
 - **Änderungsprotokoll** (`/admin/protokoll`): wer wann welchen Bereich
   angelegt, geändert (mit alten und neuen Werten), gelöscht, eine Replikation
-  angestoßen oder abgebrochen und Zeitpläne geändert hat.
+  angestoßen oder abgebrochen, Zeitpläne geändert und verwaiste Sammlungen
+  gelöscht hat.
 
 ## Datenbank `portal.db`
 
