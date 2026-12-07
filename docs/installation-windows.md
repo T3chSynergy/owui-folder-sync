@@ -314,7 +314,7 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
       („Probelauf beendet …“). Damit ist gezeigt, dass das gMSA ins Protokoll
       schreiben darf.
 - [ ] D3 Die vorhandene Überwachung ist auf die Ereignis-IDs 1002, 1003 und
-      2001–2006 eingerichtet (Liste in
+      2001–2012 eingerichtet (Liste in
       [architecture.md](architecture.md#logging-und-überwachung)).
 
 ### E. Erster Lauf
@@ -389,14 +389,15 @@ Schritt für Schritt mit Portal: [update.md](update.md).
 
 Neuen Stand des Repositorys entpacken und das Programm aktualisieren (uv nur,
 wenn sich dessen Version geändert hat; das Skript meldet sonst „bereits
-installiert“):
+installiert“). Mit Portal danach `Install-OwuiPortal.ps1`, siehe update.md.
 
 ```powershell
-.\Install-OwuiUv.ps1      -InstallDir $install
-.\Install-OwuiProgram.ps1 -InstallDir $install
+.\Install-OwuiUv.ps1
+.\Install-OwuiProgram.ps1
 ```
 
-`Install-OwuiProgram.ps1` bricht ab, wenn gerade eine Synchronisation läuft. `config.yaml`, API-Key,
+`Install-OwuiProgram.ps1` bricht ab, wenn gerade eine Synchronisation läuft, und
+baut das Programm immer aus dem neuen Quellstand neu. `config.yaml`, API-Key,
 Zustand und Logs bleiben erhalten, der Zustand der täglichen Aufgabe (aktiv oder
 nicht) ebenfalls. Danach `-RunPlan` ausführen. Vor größeren Updates
 (insbesondere einer neuen oikb-Version) die Abnahme auf dem Test-Server
@@ -426,6 +427,8 @@ ohne Zugriff auf den Key des gMSA und mit anderen Rechten auf den Shares.
 ```powershell
 Unregister-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Synchronisation -Confirm:$false
 Unregister-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Probelauf -Confirm:$false
+Unregister-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Ueberwachung -Confirm:$false  # nur mit Portal
+# mit Portal vorher im IIS-Manager die Website bzw. Anwendung und den App-Pool owui-folder-sync-portal entfernen
 Remove-EventLog -Source owui-folder-sync
 Remove-Item -Recurse 'C:\Program Files\owui-folder-sync'
 # Konfiguration, Zustand und Logs nur löschen, wenn sie nicht mehr gebraucht werden:

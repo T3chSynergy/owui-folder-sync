@@ -54,10 +54,12 @@ dort sieht das Portal nicht, man kann sie dort nicht ändern, und ihre Ordner
 kann niemand mehr als Bereich anlegen. Sinnvoll sind sie nur ohne Portal oder
 für wenige zentrale Einträge, die bewusst nur per Datei geändert werden sollen.
 
-- **Unterordner an/aus** (nur Modus „Unterordner“): ausgeschaltete Unterordner
-  werden keine eigene Sammlung. Eine schon vorhandene Sammlung wird beim
-  nächsten Lauf als „verwaist“ markiert, nicht gelöscht. Unterordner, die der
-  Admin unter „Ausgenommen“ einträgt, können Bearbeiter nicht einschalten.
+- **Unterordner an/aus** (Unterordner der 1. Ebene): Im Modus „Unterordner“
+  wird ein ausgeschalteter Unterordner keine eigene Sammlung; eine schon
+  vorhandene wird beim nächsten Lauf als „verwaist“ markiert, nicht gelöscht.
+  Im Modus „Ordner“ fällt sein Inhalt aus der Sammlung. Unterordner, die der
+  Admin unter „Ausgenommen“ einträgt (nur Modus „Unterordner“), können
+  Bearbeiter nicht einschalten.
 - **Dateitypen**: Muster wie `*.pdf`. Ohne eigene Liste gilt `defaults.include`
   aus `config.yaml`. Mit `Portal:AllowedFileTypes` wählen Bearbeiter nur aus
   dieser Liste.
@@ -154,9 +156,11 @@ Der arbeitet alle wartenden Aufträge nacheinander ab.
   hochlädt (der Sync sieht höchstens alle 5 Sekunden in `portal.db` nach; Status
   „abgebrochen (im Portal)“, Befehl danach mit `OWUI_SYNC_STATUS=cancelled`).
   Was noch fehlt, holt der nächste Lauf nach. Während des Einlesens eines großen
-  Ordners greift der Abbruch erst, wenn das Einlesen fertig ist. Reagiert er nach `Portal:HardCancelMinutes`
-  Minuten (Vorgabe 10) noch nicht, beendet das Portal den Prozess hart. Ein
-  abgebrochener Lauf markiert nichts als verwaist.
+  Ordners greift der Abbruch erst, wenn das Einlesen fertig ist. Reagiert er
+  nach `Portal:HardCancelMinutes` Minuten (Vorgabe 10) noch nicht, beendet das
+  Portal den Prozess hart. Ein abgebrochener Lauf markiert nichts als verwaist.
+- **Kein Zeitlimit**: Ein Auftrag läuft, bis er fertig ist, auch viele Stunden.
+  Ein Zeitlimit hat nur die Vorschau (`Portal:PreviewTimeoutSeconds`).
 - **Stand**: Ein laufender Auftrag zeigt in der Warteschlange und beim Bereich
   einen groben Stand, z. B. „Sammlung 2 von 5: Vertrieb, 120 von 800 Datei(en)
   hochgeladen“. Er wird höchstens einmal pro Minute aktualisiert (Seite neu
@@ -237,8 +241,10 @@ Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 3, in
 | `meta` | Portal (Lebenszeichen, Startsperre) |
 
 `owui-folder-sync portal init-db` legt die Datei an bzw. hebt sie auf die
-aktuelle Version (von Version 1 auf 2 bleiben alle Aufträge erhalten). Passt die Version nicht, zeigt das Portal eine Fehlerseite und
-der Sync bricht ab, statt mit einem falschen Schema zu arbeiten. Zur Sicherung
+aktuelle Version; Bereiche, Aufträge und Verlauf bleiben dabei erhalten.
+`Install-OwuiPortal.ps1` macht das bei jedem Update. Passt die Version nicht,
+zeigt das Portal eine Fehlerseite und der Sync bricht ab, statt mit einem
+falschen Schema zu arbeiten. Zur Sicherung
 reicht es, die Datei mit dem Datenordner zu sichern.
 
 ## Installation
@@ -253,20 +259,26 @@ Voraussetzungen auf dem Server, auf dem owui-folder-sync schon installiert ist
   Zertifikat dafür im Speicher „Computer → Eigene Zertifikate“,
 - eine AD-Gruppe für die Portal-Admins.
 
-Den Programmstand erzeugt `dotnet publish portal/src/OwuiFolderSync.Portal -c
-Release -o C:\Temp\owui-portal`, oder er kommt als Artefakt `owui-portal` aus
-GitHub Actions. Dann zuerst den Sync aktualisieren und danach das Portal
-installieren:
+Den Programmstand gibt es als Artefakt `owui-portal` aus GitHub Actions (nach
+`C:\Install\owui-portal` entpacken), oder ihn erzeugt `dotnet publish
+portal/src/OwuiFolderSync.Portal -c Release -o C:\Install\owui-portal`. Dieser
+Ordner wird nur während der Installation gebraucht. Dann zuerst den Sync
+aktualisieren und danach das Portal installieren (PowerShell bzw. ISE als
+Administrator, `-InstallDir` hat überall die Vorgabe
+`C:\Program Files\owui-folder-sync`):
 
 ```powershell
-cd C:\Temp\owui-folder-sync\deploy\windows
+cd C:\Install\owui-folder-sync\deploy\windows
 $cred = Get-Credential 'FIRMA\svc-owui-sync'
-.\Install-OwuiUv.ps1 -InstallDir 'C:\Program Files\owui-folder-sync'
-.\Install-OwuiProgram.ps1 -InstallDir 'C:\Program Files\owui-folder-sync'
+.\Install-OwuiUv.ps1
+.\Install-OwuiProgram.ps1
 .\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred `
-    -PortalPath C:\Temp\owui-portal -HostName owui-sync.firma.local `
-    -CertificateThumbprint <Fingerabdruck> -AdminGroups 'FIRMA\OWUI-Sync-Admins'
+    -PortalPath C:\Install\owui-portal -HostName owui-sync.firma.local `
+    -CertificateThumbprint <Fingerabdruck> -AdminGroups 'FIRMA\OWUI-Sync-Admins' `
+    -OpenWebUiUrl https://openwebui.firma.local
 ```
+
+Spätere Updates: [update.md](update.md).
 
 `Install-OwuiPortal.ps1` installiert IIS mit Windows-Authentifizierung und
 Anwendungsinitialisierung, kopiert das Portal nach
@@ -312,8 +324,8 @@ SPN und gibt den Befehl aus, falls er fehlt.
 
 ### Einstellungen
 
-`appsettings.Production.json` im Programmordner des Portals (vom Skript
-geschrieben; bei Updates bleibt sie, nur ausdrücklich angegebene Parameter wie
+`appsettings.Production.json` im Programmordner des Portals
+(`C:\Program Files\owui-folder-sync\portal`, vom Skript geschrieben; bei Updates bleibt sie, nur ausdrücklich angegebene Parameter wie
 `-AdminGroups` oder `-MinMinutesBetweenRuns` ersetzen einzelne Werte):
 
 | Einstellung | Bedeutung |
@@ -325,7 +337,7 @@ geschrieben; bei Updates bleibt sie, nur ausdrücklich angegebene Parameter wie
 | `MinMinutesBetweenRuns` | Mindestabstand zwischen zwei Sofort-Replikationen eines Bereichs für Bearbeiter (Admins ohne Sperre) |
 | `AllowedFileTypes` | optional: Dateitypen, aus denen Bearbeiter wählen dürfen |
 | `SyncExecutable`, `SyncConfig` | `owui-folder-sync.exe` und `config.yaml`: Sync, Vorschau und Prüfung |
-| `PreviewTimeoutSeconds` | Zeitlimit der Vorschau |
+| `PreviewTimeoutSeconds` | Zeitlimit der Vorschau (Vorgabe 300); die Vorschau liest alle Dateien des Bereichs, bei großen Bereichen erhöhen |
 | `SchedulerEnabled` | Zeitsteuerung an (Vorgabe `true`); aus nur, wenn ein anderes Portal sie übernimmt |
 | `SchedulerIntervalSeconds` | Prüfintervall der Zeitsteuerung (Vorgabe 20) |
 | `CatchUpHours` | verpasste Termine bis zu so vielen Stunden nachholen (Vorgabe 12) |

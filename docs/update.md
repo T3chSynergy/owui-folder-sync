@@ -20,9 +20,11 @@ Konfiguration, API-Key, `state.json`, `portal.db`, Logs und
      GitHub-Actions-Lauf auf `main` herunterladen und nach
      `C:\Install\owui-portal` entpacken (alten Inhalt vorher löschen).
 
-In ISE in den Skriptordner wechseln:
+In ISE die Sperre der heruntergeladenen Dateien entfernen und in den
+Skriptordner wechseln:
 
 ```powershell
+Get-ChildItem -Recurse C:\Install | Unblock-File
 Set-Location C:\Install\owui-folder-sync\deploy\windows
 ```
 
@@ -62,7 +64,10 @@ die neue Schema-Version. Ohne Einstellungs-Parameter (`-AdminGroups`,
 
 - Die Hilfe listet alle Befehle des neuen Stands (z. B. `orphans`).
 - Der Probelauf zeigt, was der nächste Lauf ändern würde, ohne etwas zu ändern.
-- Im Portal einen Bereich öffnen und „Vorschau“ anklicken.
+- Im Portal einen Bereich öffnen und „Vorschau“ anklicken. Bei großen
+  Bereichen kann das Minuten dauern (alle Dateien werden gelesen); bricht sie
+  nach 300 Sekunden ab, `PreviewTimeoutSeconds` erhöhen
+  ([portal.md](portal.md#einstellungen)).
 
 ## Wenn noch der alte Stand läuft
 

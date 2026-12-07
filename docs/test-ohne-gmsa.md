@@ -97,7 +97,8 @@ Auf dem Test-Server in einer PowerShell „Als Administrator ausführen“, im
 Ordner `deploy\windows` des entpackten Repositorys. Die Installation besteht
 aus drei Skripten, die nacheinander laufen. Jedes macht einen Schritt, zeigt,
 was es wohin schreibt, und nennt am Ende den nächsten Aufruf. Jedes lässt sich
-gefahrlos erneut ausführen. Die Ordner stehen bei jedem Aufruf ausdrücklich da:
+gefahrlos erneut ausführen. `C:\Program Files\owui-folder-sync` ist die Vorgabe
+für `-InstallDir`; hier stehen die Ordner zur Übersicht trotzdem ausdrücklich da:
 
 ```powershell
 $install = 'C:\Program Files\owui-folder-sync'
@@ -187,8 +188,13 @@ Voraussetzungen:
 ```powershell
 .\Install-OwuiPortal.ps1 -ServiceAccountCredential $cred `
     -PortalPath C:\Install\owui-portal -SiteName 'Default Web Site' -AppPath /owui-sync `
-    -AdminGroups 'FIRMA\OWUI-Sync-Admins'
+    -AdminGroups 'FIRMA\OWUI-Sync-Admins' -OpenWebUiUrl https://owui-test.firma.local
 ```
+
+`-OpenWebUiUrl` ist die Adresse der Open-WebUI-Instanz für die Links auf
+Sammlungen und Modelle. Wechselt die Instanz, das Skript mit dem neuen Wert
+erneut ausführen (oder den Wert in `appsettings.Production.json` ändern und den
+App-Pool recyceln).
 
 Das Skript
 
@@ -222,7 +228,8 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 ## 7. Portal und Sync testen
 
 1. **Als Admin** (Mitglied von `OWUI-Sync-Admins`) `https://owui-test.firma.local/owui-sync/`
-   öffnen. Oben stehen „Zeitpläne“, „Verlauf“, „Protokoll“ und „Neuer Bereich“.
+   öffnen. Oben stehen „Zeitpläne“, „Verlauf“, „Verwaist“, „Protokoll“ und
+   „Neuer Bereich“.
    Unter „Zeitpläne“ muss das letzte Lebenszeichen der Zeitsteuerung wenige
    Sekunden alt sein.
 2. **Bereich anlegen:** Name (z. B. `Technik – {subfolder}`), Ordner
@@ -238,7 +245,9 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
    [Fehlersuche](#fehlersuche)).
 4. **Als Bearbeiter** (Testkonto in `FIRMA\Test-Pflege`) anmelden. Der Bereich
    erscheint mit den erkannten Unterordnern. Einen Unterordner ausschalten, die
-   Ausschlussliste ändern, „Vorschau“ ansehen.
+   Ausschlussliste ändern (z. B. `*_alt`), speichern, „Vorschau“ ansehen: Sie
+   nennt die Ordner, die nicht eingelesen werden. Ordner der 1. Ebene auf der
+   Ausschlussliste stehen in der Liste mit „Ausschlussliste“.
 5. **„Jetzt replizieren“:** Nach kurzer Zeit steht die Sofort-Replikation auf
    „fertig“ (Seite neu laden). In Open WebUI sind die Sammlungen da, die
    ausgeschaltete fehlt bzw. steht im Protokoll als „verwaist“ (in Open WebUI
@@ -261,7 +270,14 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 9. **Verlauf und Protokoll** (als Admin): Läufe mit Auslöser
    „Sofort-Replikation“ bzw. „Zeitplan“ und dem Benutzer, im Protokoll die
    Änderungen des Bearbeiters, Abbrüche und Zeitpläne.
-10. Ein Konto ohne passende Gruppe sieht keine Bereiche.
+10. **Verwaist** (als Admin): Nach einem Gesamtlauf steht die Sammlung des
+    ausgeschalteten Unterordners unter „Verwaist“. „Endgültig löschen“
+    ankreuzen und löschen; in Open WebUI ist sie danach weg.
+11. **Modellvorlage** (optional, als Admin): In Open WebUI ein Modell als
+    Vorlage anlegen, seine ID (steht unter dem Namen im Modell-Editor) beim
+    Bereich unter „Modellvorlage“ eintragen, replizieren. Je Sammlung gibt es
+    dann ein Modell mit der Sammlung als Wissen; die Bereichsseite verlinkt es.
+12. Ein Konto ohne passende Gruppe sieht keine Bereiche.
 
 ## Fehlersuche
 
