@@ -104,12 +104,12 @@ foreach ($k in $uvEnv.Keys) {
 try {
     $pyVersion = (Get-Content -LiteralPath (Join-Path $appDir '.python-version') -TotalCount 1).Trim()
     Write-OwuiStep "Python $pyVersion nach $pythonDir"
-    & $uvExe python install $pyVersion --no-bin --no-registry
-    if ($LASTEXITCODE -ne 0) { throw "uv python install ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+    Invoke-OwuiNative -FilePath $uvExe -Description 'uv python install' `
+        -ArgumentList @('python', 'install', $pyVersion, '--no-bin', '--no-registry')
 
     Write-OwuiStep "Pakete laut uv.lock nach $venvDir"
-    & $uvExe sync --project $appDir --locked --no-dev --no-editable --python $pyVersion
-    if ($LASTEXITCODE -ne 0) { throw "uv sync ist fehlgeschlagen (Exit-Code $LASTEXITCODE)." }
+    Invoke-OwuiNative -FilePath $uvExe -Description 'uv sync' `
+        -ArgumentList @('sync', '--project', $appDir, '--locked', '--no-dev', '--no-editable', '--python', $pyVersion)
 }
 finally {
     foreach ($k in $savedEnv.Keys) {
