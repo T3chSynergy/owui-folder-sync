@@ -392,6 +392,11 @@ def finish_run(  # noqa: PLR0913
         for c in collections:
             if c.area_id not in existing:
                 continue
+            if c.kb_id:  # umgezogener Ordner: alte Zuordnung derselben Sammlung entfernen
+                conn.execute(
+                    "DELETE FROM collections WHERE kb_id = ? AND path_key != ?",
+                    (c.kb_id, c.path_key),
+                )
             conn.execute(
                 "INSERT INTO collections (path_key, area_id, subfolder, name, kb_id, model_id, "
                 "status, message, added, modified, deleted, unchanged, last_run_id, updated_at) "

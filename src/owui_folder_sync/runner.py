@@ -811,6 +811,8 @@ def _print_details(c: CollectionReport, plan: ReconcilePlan | None, out: TextIO)
         if kb.name != c.target.name:
             print(f"    Name: {kb.name!r} → {c.target.name!r}", file=out)
         print("    Beschreibung: wird aus der Konfiguration gesetzt (mit Markierung)", file=out)
+    if a.moved_from:
+        print(f"    Bisheriger Ordner: {a.moved_from} (Sammlung {kb.id} bleibt)", file=out)
     if a.grants_change:
         names = plan.group_names if plan else {}
         if a.grants is None:  # Gruppen werden erst angelegt
@@ -860,6 +862,8 @@ def _print_collection(c: CollectionReport, report: Report, out: TextIO) -> None:
         flags.append("neu" if report.dry_run else "angelegt")
     if a.adopt:
         flags.append("übernehmen" if report.dry_run else "übernommen")
+    elif a.moved_from:
+        flags.append("Ordner umgezogen")
     elif a.reappeared:
         flags.append("wieder da")
     elif a.update_meta:
