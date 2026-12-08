@@ -756,6 +756,28 @@ def test_migration_from_schema_2_adds_model_columns(env: Env) -> None:
     assert [src.model_template for _, src in loaded.sources] == ["vorlage"]
 
 
+def test_migration_from_schema_3_adds_write_groups(env: Env) -> None:
+    env.add_area(name="A", path=str(env.share / "A"), mode="folder", model_template="vorlage")
+    with env.conn() as conn:
+        conn.executescript(
+            """
+            ALTER TABLE areas DROP COLUMN write_groups;
+            PRAGMA user_version = 3;
+            """
+        )
+    code, out = _run(env.config, "portal", "init-db")
+    assert code == ExitCode.OK, out
+    with env.conn() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == portal.SCHEMA_VERSION
+        loaded = portal.load_areas(conn)
+        (src,) = [s for _, s in loaded.sources]
+        assert (src.name, src.read_groups, src.write_groups) == ("A", ["CI-Gruppe"], [])
+        assert src.model_template == "vorlage"
+        env.update_area(1, write_groups=["CI-Schreiber"])
+        loaded = portal.load_areas(conn)
+    assert [s.write_groups for _, s in loaded.sources] == [["CI-Schreiber"]]
+
+
 def test_ensure_schedule_and_watchdog(env: Env) -> None:
     alerts = RecordingAlerter()
     config = load_config(env.config)

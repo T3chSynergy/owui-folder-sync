@@ -803,7 +803,9 @@ def _print_details(c: CollectionReport, plan: ReconcilePlan | None, out: TextIO)
         names = plan.group_names if plan else {}
         if a.grants is None:  # Gruppen werden erst angelegt
             removed = describe_grants(kb.grants, names)
-            added = [f"Gruppe {g!r} lesen" for g in c.target.source.read_groups]
+            src = c.target.source
+            added = [f"Gruppe {g!r} lesen" for g in src.all_groups]
+            added += [f"Gruppe {g!r} schreiben" for g in src.write_groups]
         else:
             removed = describe_grants(kb.grants - a.grants, names)
             added = describe_grants(a.grants - kb.grants, names)

@@ -40,6 +40,9 @@ sources:
     path: \\fs01\Vertrieb\Handbuch
     mode: folder
     read_groups: ["OWUI-KB-Vertrieb"]
+    # optional: Gruppen mit Lese- und Schreibrecht. Open WebUI zeigt den Inhalt einer
+    # Sammlung nur mit Schreibrecht; Änderungen dort überschreibt der nächste Lauf.
+    # write_groups: ["OWUI-KB-Vertrieb-Pflege"]
     # optional: Beschreibung der Sammlung in Open WebUI
     description: "Vertriebshandbuch mit Preisen, Prozessen und Vorlagen"
     # optional: je Sammlung ein eigenes Modell nach dem Vorbild dieses Modells in Open WebUI

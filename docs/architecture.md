@@ -178,6 +178,11 @@ Regeln:
   Gruppen-Claim liefert (Groß-/Kleinschreibung zählt). Das Tool löst sie in IDs
   auf und legt fehlende Gruppen an (siehe
   [Gruppen aus ADFS](#gruppen-aus-adfs-über-oidc)).
+- `write_groups` (optional) nennt Gruppen, die Lese- **und Schreibrecht** an den
+  Sammlungen bekommen. Open WebUI zeigt den Inhalt einer Sammlung (die
+  eingelesenen Dateien) nur mit Schreibrecht; dafür ist die Liste gedacht.
+  Änderungen, die diese Gruppen in Open WebUI an der Sammlung vornehmen,
+  überschreibt der nächste Lauf. Namen und Anlegen wie bei `read_groups`.
 - `description` (optional) ist die Beschreibung der Sammlung in Open WebUI. Open
   WebUI und die Sprachmodelle nutzen Name und Beschreibung, um die passende
   Sammlung zu wählen. Deshalb steht dort **nur dieser Text** (ohne Angabe bleibt
@@ -363,9 +368,10 @@ Weitere Regeln:
   angelegt (z. B. `OWUI-KB-Vertrieb`), die ADFS beim Anmelden als Gruppen-Claim
   mitliefert.
 - Die Rechte werden **deklarativ** gesetzt: Jede Sammlung erhält genau die in
-  `read_groups` genannten Gruppen mit Leserecht, nichts weiter. Von Hand in Open
-  WebUI ergänzte Rechte werden beim nächsten Lauf wieder entfernt. Schreibrechte
-  vergibt das Tool nie.
+  `read_groups` genannten Gruppen mit Leserecht und die in `write_groups`
+  genannten mit Lese- und Schreibrecht, nichts weiter. Von Hand in Open WebUI
+  ergänzte Rechte werden beim nächsten Lauf wieder entfernt. Modelle aus
+  `model_template` bekommen für alle diese Gruppen nur Leserecht.
 
 ### Gruppen aus ADFS über OIDC
 

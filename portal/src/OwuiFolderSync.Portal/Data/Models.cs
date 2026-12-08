@@ -17,6 +17,7 @@ public sealed class Area
 
     /// <summary>Lesegruppen in Open WebUI (Namen wie im ADFS-Gruppen-Claim).</summary>
     public List<string> ReadGroups { get; set; } = [];
+    public List<string> WriteGroups { get; set; } = [];
 
     /// <summary>Windows-Gruppen, die den Bereich im Portal bearbeiten dürfen.</summary>
     public List<string> EditGroups { get; set; } = [];

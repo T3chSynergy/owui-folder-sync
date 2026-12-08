@@ -210,6 +210,9 @@ class Source(_Strict):
     path: NonEmptyStr
     mode: Mode
     read_groups: Annotated[list[NonEmptyStr], Field(min_length=1)]
+    write_groups: list[NonEmptyStr] = Field(default_factory=list)
+    """Gruppen mit Lese- und Schreibrecht an den Sammlungen (z. B. zum Ansehen der
+    eingelesenen Dateien in Open WebUI). Änderungen dort überschreibt der nächste Lauf."""
     exclude: list[NonEmptyStr] = Field(default_factory=list)
     disabled_subfolders: list[NonEmptyStr] = Field(default_factory=list)
     """Ausgeschaltete Unterordner der 1. Ebene (im Portal gepflegt).
@@ -270,7 +273,7 @@ class Source(_Strict):
             raise ValueError("Pfad darf keine '.'- oder '..'-Bestandteile enthalten")
         return value
 
-    @field_validator("read_groups")
+    @field_validator("read_groups", "write_groups")
     @classmethod
     def _unique_groups(cls, value: list[str]) -> list[str]:
         seen: set[str] = set()
@@ -316,6 +319,12 @@ class Source(_Strict):
             if len(set(lowered)) != len(lowered):
                 raise ValueError("'adopt' nennt einen Unterordner mehrfach")
         return self
+
+    @property
+    def all_groups(self) -> list[str]:
+        """Lese- und Schreibgruppen, jede einmal (ohne Groß-/Kleinschreibung)."""
+        seen = {g.lower() for g in self.read_groups}
+        return [*self.read_groups, *(g for g in self.write_groups if g.lower() not in seen)]
 
     def adopt_ids(self) -> list[str]:
         if self.adopt is None:

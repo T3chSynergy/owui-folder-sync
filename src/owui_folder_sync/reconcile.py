@@ -222,9 +222,13 @@ def _adopt(action: CollectionAction, kb_by_id: dict[str, Knowledge], state: Stat
 
 
 def _desired_grants(target: Target, groups: GroupResolution) -> frozenset[Grant] | None:
-    if any(g not in groups.ids for g in target.source.read_groups):
+    src = target.source
+    if any(g not in groups.ids for g in src.all_groups):
         return None
-    return read_grants([groups.ids[g] for g in target.source.read_groups])
+    ids = {name.lower(): gid for name, gid in groups.ids.items()}
+    return read_grants(
+        [ids[g.lower()] for g in src.read_groups], [ids[g.lower()] for g in src.write_groups]
+    )
 
 
 def _find_orphans(  # noqa: PLR0913
@@ -312,7 +316,7 @@ def build_plan(  # noqa: PLR0913
     ``all_targets`` alle gefundenen; nur Sammlungen außerhalb davon können verwaist
     sein.
     """
-    names = {g for t in targets for g in t.source.read_groups}
+    names = {g for t in targets for g in t.source.all_groups}
     resolution = resolve_groups(names, groups, config.openwebui.create_missing_groups)
 
     # Markierungen älterer Versionen: nur, um noch nicht im Zustand stehende Sammlungen
@@ -329,7 +333,7 @@ def build_plan(  # noqa: PLR0913
         action = CollectionAction(target)
         actions.append(action)
         group_errors = [
-            resolution.errors[g] for g in target.source.read_groups if g in resolution.errors
+            resolution.errors[g] for g in target.source.all_groups if g in resolution.errors
         ]
         if group_errors:
             action.error = "; ".join(group_errors)
@@ -411,13 +415,13 @@ def _apply_collection(
     action: CollectionAction, groups: GroupResolution, client: OpenWebUI, state: State
 ) -> None:
     target = action.target
-    group_errors = [groups.errors[g] for g in target.source.read_groups if g in groups.errors]
+    group_errors = [groups.errors[g] for g in target.source.all_groups if g in groups.errors]
     if group_errors:
         action.error = "; ".join(group_errors)
         return
     grants = _desired_grants(target, groups)
     if grants is None:  # pragma: no cover - durch die Prüfung oben ausgeschlossen
-        action.error = "Lesegruppen nicht auflösbar"
+        action.error = "Gruppen nicht auflösbar"
         return
     action.grants = grants
     extra = {"collection": target.name}
@@ -443,7 +447,9 @@ def _apply_collection(
             if action.grants_change:
                 client.set_access(action.kb.id, grants)
                 log.info(
-                    "Leserechte angeglichen: %s", ", ".join(target.source.read_groups), extra=extra
+                    "Rechte angeglichen: %s",
+                    ", ".join(describe_grants(grants, {v: k for k, v in groups.ids.items()})),
+                    extra=extra,
                 )
     except OpenWebUIError as exc:
         action.error = str(exc)

@@ -16,6 +16,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         public string Mode { get; set; } = AreaModes.Folder;
         public string? Description { get; set; }
         public string? ReadGroups { get; set; }
+        public string? WriteGroups { get; set; }
         public string? EditGroups { get; set; }
         public bool UseDefaultInclude { get; set; } = true;
         public string? Include { get; set; }
@@ -64,6 +65,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
             Mode = a.Mode,
             Description = a.Description,
             ReadGroups = Patterns.FormatList(a.ReadGroups),
+            WriteGroups = Patterns.FormatList(a.WriteGroups),
             EditGroups = Patterns.FormatList(a.EditGroups),
             UseDefaultInclude = a.Include is null,
             Include = Patterns.FormatList(a.Include),
@@ -198,6 +200,7 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
             Mode = f.Mode ?? AreaModes.Folder,
             Description = f.Description,
             ReadGroups = Patterns.ParseList(f.ReadGroups),
+            WriteGroups = Patterns.ParseList(f.WriteGroups),
             EditGroups = Patterns.ParseList(f.EditGroups),
             Include = f.UseDefaultInclude ? null : Patterns.ParseList(f.Include),
             Ignore = f.UseDefaultIgnore ? null : Patterns.ParseList(f.Ignore),

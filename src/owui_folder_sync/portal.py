@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from owui_folder_sync.config import Source, _format_errors
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = files("owui_folder_sync").joinpath("portal_schema.sql").read_text(encoding="utf-8")
 
@@ -104,6 +104,8 @@ def init_db(path: str | Path) -> int:
             _migrate_1_to_2(conn)
         if 0 < version < 3:
             _migrate_to_3(conn)
+        if 0 < version < 4:
+            _migrate_to_4(conn)
         conn.executescript(_SCHEMA)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return SCHEMA_VERSION
@@ -142,6 +144,13 @@ def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _migrate_to_4(conn: sqlite3.Connection) -> None:
+    """Version 4: Schreibgruppen je Bereich."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(areas)")}
+    if "write_groups" not in columns:
+        conn.execute("ALTER TABLE areas ADD COLUMN write_groups TEXT NOT NULL DEFAULT '[]'")
+
+
 def _migrate_to_3(conn: sqlite3.Connection) -> None:
     """Version 3: Modellvorlage je Bereich, Modell-ID je Sammlung."""
     for table, column in (("areas", "model_template"), ("collections", "model_id")):
@@ -165,6 +174,7 @@ def _area_data(row: sqlite3.Row) -> dict[str, Any]:
         "path": row["path"],
         "mode": row["mode"],
         "read_groups": _json(row["read_groups"]) or [],
+        "write_groups": _json(row["write_groups"]) or [],
         "exclude": _json(row["exclude"]) or [],
         "disabled_subfolders": _json(row["disabled_subfolders"]) or [],
     }

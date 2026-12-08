@@ -108,6 +108,23 @@ def test_lifecycle_create_rights_orphan(env: Env, api: Api) -> None:
     assert "IT Technik – Anlage-B: VERWAIST" not in fifth.out
 
 
+def test_write_groups_get_write_access(env: Env, api: Api) -> None:
+    env.put("Vertrieb/preise.txt")
+    env.write_config([{**VERTRIEB, "write_groups": ["IT-KB-Vertrieb-Pflege"]}])
+    first = env.run("run")
+    assert first.code == ExitCode.OK, first.out
+    groups = api.groups()
+    reader, writer = groups["IT-KB-Vertrieb"]["id"], groups["IT-KB-Vertrieb-Pflege"]["id"]
+    grants = {
+        (g["principal_id"], g["permission"]) for g in api.managed()["IT Vertrieb"]["access_grants"]
+    }
+    assert grants == {(reader, "read"), (writer, "read"), (writer, "write")}
+    # Open WebUI speichert die Rechte so, wie gesetzt: der nächste Lauf ändert nichts
+    second = env.run("run")
+    assert second.code == ExitCode.OK, second.out
+    assert "[Rechte]" not in second.out
+
+
 def test_orphan_is_deleted_only_on_request(env: Env, api: Api) -> None:
     env.put("Vertrieb/a.txt")
     env.put("Technik/Anlage-A/handbuch.txt")

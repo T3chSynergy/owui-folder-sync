@@ -9,7 +9,7 @@ namespace OwuiFolderSync.Portal.Data;
 public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider time)
 {
     /// <summary>Schema-Version, die dieses Portal erwartet (siehe portal_schema.sql).</summary>
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     // Umlaute und Gedankenstriche lesbar speichern (nur für die Datenbank, nie in HTML ausgegeben)
     private static readonly JsonSerializerOptions Json = new()
@@ -86,10 +86,10 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO areas (name, path, mode, description, read_groups, edit_groups, include, ignore,
+            INSERT INTO areas (name, path, mode, description, read_groups, write_groups, edit_groups, include, ignore,
                 exclude, disabled_subfolders, adopt, max_file_size, max_delete_ratio, delete_guard_min_files,
                 hook_before, hook_after, hook_timeout, model_template, enabled, created_at, updated_at, updated_by)
-            VALUES ($name, $path, $mode, $description, $read_groups, $edit_groups, $include, $ignore,
+            VALUES ($name, $path, $mode, $description, $read_groups, $write_groups, $edit_groups, $include, $ignore,
                 $exclude, $disabled_subfolders, $adopt, $max_file_size, $max_delete_ratio, $delete_guard_min_files,
                 $hook_before, $hook_after, $hook_timeout, $model_template, $enabled, $now, $now, $user);
             SELECT last_insert_rowid();
@@ -111,7 +111,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             UPDATE areas SET name = $name, path = $path, mode = $mode, description = $description,
-                read_groups = $read_groups, edit_groups = $edit_groups, include = $include, ignore = $ignore,
+                read_groups = $read_groups, write_groups = $write_groups, edit_groups = $edit_groups, include = $include, ignore = $ignore,
                 exclude = $exclude, disabled_subfolders = $disabled_subfolders, adopt = $adopt,
                 max_file_size = $max_file_size, max_delete_ratio = $max_delete_ratio,
                 delete_guard_min_files = $delete_guard_min_files, hook_before = $hook_before,
@@ -752,6 +752,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         ["mode"] = a.Mode,
         ["description"] = a.Description,
         ["read_groups"] = a.ReadGroups,
+        ["write_groups"] = a.WriteGroups,
         ["edit_groups"] = a.EditGroups,
         ["include"] = a.Include,
         ["ignore"] = a.Ignore,
@@ -801,6 +802,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
         cmd.Parameters.AddWithValue("$mode", a.Mode);
         cmd.Parameters.AddWithValue("$description", (object?)Blank(a.Description) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$read_groups", ToJson(a.ReadGroups));
+        cmd.Parameters.AddWithValue("$write_groups", ToJson(a.WriteGroups));
         cmd.Parameters.AddWithValue("$edit_groups", ToJson(a.EditGroups));
         cmd.Parameters.AddWithValue("$include", (object?)ToJsonOrNull(a.Include) ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$ignore", (object?)ToJsonOrNull(a.Ignore) ?? DBNull.Value);
@@ -827,6 +829,7 @@ public sealed class PortalStore(IOptions<PortalOptions> options, TimeProvider ti
             Mode = r.GetString(r.GetOrdinal("mode")),
             Description = Str(r, "description"),
             ReadGroups = ListOf(Str(r, "read_groups")) ?? [],
+            WriteGroups = ListOf(Str(r, "write_groups")) ?? [],
             EditGroups = ListOf(Str(r, "edit_groups")) ?? [],
             Include = ListOf(Str(r, "include")),
             Ignore = ListOf(Str(r, "ignore")),
