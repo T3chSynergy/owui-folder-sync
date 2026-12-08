@@ -9,7 +9,8 @@ wurden (Stand: Dezember 2026).
 Ausgewählte Ordner auf den Fileservern werden **zeitgesteuert (in der Regel
 einmal täglich) und nur in eine Richtung** (Fileserver → Open WebUI) in
 Wissenssammlungen repliziert. Jede Sammlung ist nur für die zuständigen Bereiche
-**lesend** freigegeben. Bereiche pflegen Admins und Fachbereiche im
+**lesend** freigegeben (optional mit Schreibrecht für einzelne Gruppen, damit sie
+den Inhalt der Sammlung sehen). Bereiche pflegen Admins und Fachbereiche im
 Self-Service-Portal; dort lassen sich Läufe auch sofort starten und abbrechen.
 
 ## Grundprinzipien
@@ -36,7 +37,7 @@ Grundlage ist oikb 0.6.1 (benötigt Open WebUI ab 0.9.6).
 | Ordnerstruktur innerhalb der Sammlung abbilden | ✅ | – |
 | Sammlung **anlegen** | ❌ (braucht eine fertige `kb-id`) | ✅ |
 | Unterordner der 1. Ebene als eigene Sammlungen erkennen | ❌ | ✅ |
-| **Leserechte** für Gruppen setzen | ❌ | ✅ |
+| **Lese- und Schreibrechte** für Gruppen setzen | ❌ | ✅ |
 | Verwaiste Sammlungen erkennen, melden und auf Wunsch löschen | ❌ | ✅ |
 | Ein Modell je Sammlung aus einer Vorlage | ❌ | ✅ |
 | Zeitpläne, Sofort-Replikation, Abbrechen, Logging, Alarm | teilweise (Daemon) | ✅ (Portal bzw. Aufgabenplanung) |
@@ -51,7 +52,7 @@ Open-WebUI-API:
 | Fehlende Gruppe anlegen | `POST /api/v1/groups/create` |
 | Sammlungen auflisten (seitenweise) | `GET /api/v1/knowledge/?page=n` |
 | Sammlung anlegen | `POST /api/v1/knowledge/create` |
-| Leserechte setzen | `POST /api/v1/knowledge/{id}/access/update` |
+| Rechte setzen (Lesen, Schreiben) | `POST /api/v1/knowledge/{id}/access/update` |
 | Name/Beschreibung ändern | `POST /api/v1/knowledge/{id}/update` |
 | Verwaiste Sammlung löschen (nur ausdrücklich) | `DELETE /api/v1/knowledge/{id}/delete` |
 | Modell lesen (404 = fehlt) | `GET /api/v1/models/model?id=…` |
@@ -81,7 +82,7 @@ Geprüft mit Open WebUI 0.13.5.
 \\fs01\...  ◄────┤ owui-folder-sync                             │
  (SMB, nur       │  1. config.yaml und Bereiche (portal.db)     │
   lesen)         │  2. Quellordner ermitteln                    │
-                 │  3. Sammlungen anlegen, Leserechte setzen ───┼──► Open WebUI
+                 │  3. Sammlungen anlegen, Rechte setzen ───────┼──► Open WebUI
                  │  4. Modelle aus der Vorlage (optional) ──────┼──►  (HTTPS,
                  │  5. je Sammlung: oikb Probelauf → Prüfung    │     API-Key)
                  │  6. je Sammlung: oikb Sync ──────────────────┼──►
@@ -289,7 +290,7 @@ in Open WebUI, damit sich Teams direkt „ihr“ Modell aussuchen können:
   Sammlung und der festen ID `owui-folder-sync-<Hash des Ordners>`. Im
   Systemprompt und in der Beschreibung werden `{name}`, `{description}` und
   `{subfolder}` ersetzt. Als Wissen hängt die Sammlung daran (zusätzlich zu
-  Wissen, das schon an der Vorlage hängt), die Leserechte sind die der Sammlung.
+  Wissen, das schon an der Vorlage hängt), die Rechte sind die der Sammlung.
 - **Danach** prüft jeder Lauf nur noch, ob die Sammlung als Wissen angehängt ist
   und die Rechte stimmen, und gleicht beides an. Name, Prompt, Parameter und
   alles andere dürfen Fachbereiche in Open WebUI ändern; spätere Änderungen an
@@ -371,7 +372,7 @@ Weitere Regeln:
 ### Rechte
 
 - Besitzer aller Sammlungen ist ein eigenes **Open-WebUI-Dienstkonto mit
-  Admin-Rolle**. Damit kann es Gruppen frei Leserechte geben.
+  Admin-Rolle**. Damit kann es Gruppen frei Lese- und Schreibrechte geben.
 - Je Fachbereich, der synchronisieren möchte, wird eine **eigene AD-Gruppe**
   angelegt (z. B. `OWUI-KB-Vertrieb`), die ADFS beim Anmelden als Gruppen-Claim
   mitliefert.
@@ -394,7 +395,8 @@ hat, gibt es die Gruppe in Open WebUI nicht, und das Tool könnte keine
 Leserechte vergeben.
 
 **Entscheidung: Das Tool legt fehlende Gruppen selbst an** (mit exakt dem Namen
-aus `read_groups`, Schalter `create_missing_groups`, Vorgabe an).
+aus `read_groups` bzw. `write_groups`, Schalter `create_missing_groups`, Vorgabe
+an).
 
 - Meldet sich später jemand aus der Gruppe an, findet Open WebUI die Gruppe über
   den Namen und trägt ihn ein. Es entsteht keine doppelte Gruppe, und die
@@ -413,7 +415,7 @@ aus `read_groups`, Schalter `create_missing_groups`, Vorgabe an).
 - Mit `create_missing_groups: false` wird eine fehlende Gruppe zum Fehler; die
   betroffene Sammlung wird dann weder angelegt noch geändert.
 
-Wichtig für die Einrichtung: In `read_groups` muss der Name stehen, den ADFS im
+Wichtig für die Einrichtung: In `read_groups` und `write_groups` muss der Name stehen, den ADFS im
 Claim schickt (je nach Claim-Regel z. B. `OWUI-KB-Vertrieb` oder
 `DOMAIN\OWUI-KB-Vertrieb`).
 
@@ -456,7 +458,9 @@ ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
    prüfen. Scheitert das, bricht der Lauf ab (Exit-Code 3).
 3. **Quellordner ermitteln.** Ist ein Wurzelpfad (Share) nicht erreichbar, werden
    alle Sammlungen dieses Eintrags übersprungen. Fehlende Unterordner gelten dann
-   **nicht** als verwaist.
+   **nicht** als verwaist. Die Meldung nennt den Grund von Windows mit
+   Fehlernummer und einen Hinweis (z. B. 5 = Zugriff verweigert, 53/67 = Server
+   oder Freigabe nicht gefunden).
 4. **Abgleich in Open WebUI:** fehlende Gruppen und Sammlungen anlegen, Name,
    Beschreibung und Rechte angleichen, Modelle aus der Vorlage anlegen bzw.
    Wissen und Rechte angleichen, verwaiste Sammlungen melden.
@@ -464,7 +468,9 @@ ebenfalls nichts als verwaist markiert, weil der Lauf nur einen Teil sieht.
    1. Quellordner **einmal** mit oikb einlesen (ausgeschlossene Ordner werden
       nicht betreten) und nach `ignore`, `include` und `max_file_size` filtern.
    2. **Probelauf**: oikb berechnet mit derselben Dateiliste, was neu, geändert
-      und gelöscht würde (`sync_diff`, ändert nichts).
+      und gelöscht würde (`sync_diff`, ändert nichts). Antwortet ein Proxy vor
+      Open WebUI dabei mit 502, 503 oder 504, wiederholt der Sync den Abgleich
+      nach 5 und 15 Sekunden, bevor die Sammlung als fehlgeschlagen gilt.
    3. **Löschschutz:**
       - Quellordner (nach Filter) leer, aber Sammlung hat Dateien →
         überspringen, Alarm.
@@ -489,6 +495,10 @@ Stand am Auftrag („Sammlung 2 von 5: …, 120 von 800 Datei(en) hochgeladen“
 
 `owui-folder-sync plan` führt die Schritte 1, 3, 4 und 5.1–5.3 aus, ohne etwas
 zu verändern (auch keine Gruppen), und zeigt das Ergebnis.
+
+Mit `--source` bzw. `--entry` (so startet das Portal einen Bereich) zählen
+Bericht, Exit-Code und Abschlussmeldung nur die ausgewählten Einträge. Ein nicht
+erreichbarer Ordner eines anderen Bereichs lässt den Lauf also nicht scheitern.
 
 Für eine Freigabe nach einem Alarm (z. B. ein Bereich hat bewusst viel
 aufgeräumt) gibt es `owui-folder-sync run --source <name> --allow-mass-delete`.
@@ -544,7 +554,7 @@ die Aufgabenplanung. Beides braucht keinen zusätzlichen offenen Port.
 | 2001 | Löschschutz hat eine Sammlung gesperrt |
 | 2002 | Sammlung fehlgeschlagen (Datei nicht lesbar, API-Fehler …) |
 | 2003 | Eintrag übersprungen, Ordner/Share nicht erreichbar |
-| 2004 | Problem mit einer Lesegruppe |
+| 2004 | Problem mit einer Lese- oder Schreibgruppe |
 | 2005 | Sammlung verwaist |
 | 2006 | Dateien über dem Größenlimit übersprungen |
 | 2007 | Bereich aus dem Portal ungültig, übersprungen (verwaiste Sammlungen werden in diesem Lauf nicht markiert) |

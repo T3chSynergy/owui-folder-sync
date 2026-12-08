@@ -1,7 +1,7 @@
 [project]
 name = "owui-folder-sync"
 version = "0.1.0"
-description = "Tägliche Einweg-Synchronisation von Fileserver-Ordnern in Open-WebUI-Wissenssammlungen"
+description = "Zeitgesteuerte Einweg-Synchronisation von Fileserver-Ordnern in Open-WebUI-Wissenssammlungen"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
