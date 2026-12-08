@@ -88,7 +88,10 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
 - **Ordner oder Modus ändern** (nur Admins): Die Sammlungen gehören dann zu
   anderen Ordnern. Beim nächsten Lauf entstehen neue Sammlungen (alles wird neu
   hochgeladen und indexiert), die bisherigen werden verwaist. Das Portal zeigt
-  das vor dem Speichern an und speichert erst nach Bestätigung.
+  das vor dem Speichern an und speichert erst nach Bestätigung. Modus und Name
+  (mit oder ohne `{subfolder}`) in einem Schritt ändern. Beim Moduswechsel
+  werden „Vorhandene Sammlung übernehmen“ und, beim Wechsel auf
+  „Einzelordner“, die ausgenommenen Unterordner geleert.
 - **Löschen**: Der Bereich verschwindet aus dem Portal, seine Sammlungen
   bleiben in Open WebUI und werden beim nächsten Lauf als verwaist markiert.
 - **Verwaiste Sammlungen** (`/admin/verwaist`, Menü „Verwaist“): Liste aller

@@ -178,7 +178,11 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         var result = changed.IsSubfolders
             ? "Beim nächsten Lauf entsteht je Unterordner eine neue Wissenssammlung"
             : "Beim nächsten Lauf entsteht eine neue Wissenssammlung mit allen Dateien (auch aus den Unterordnern)";
-        return $"{what}. {result}; alles wird neu hochgeladen und indexiert. Die bisherigen Sammlungen "
+        var dropped = old.Mode != changed.Mode
+            ? " „Vorhandene Sammlung übernehmen“" + (changed.IsSubfolders ? "" : " und die ausgenommenen Unterordner")
+                + " gehören zum bisherigen Modus und werden geleert."
+            : "";
+        return $"{what}. {result}; alles wird neu hochgeladen und indexiert.{dropped} Die bisherigen Sammlungen "
             + "werden nicht gelöscht, sondern beim nächsten Gesamtlauf „verwaist“ und bleiben in Open WebUI sichtbar, "
             + "bis ein Admin sie unter „Verwaist“ löscht.";
     }
@@ -244,6 +248,20 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         else
         {
             a.AdoptId = string.IsNullOrWhiteSpace(f.Adopt) ? null : f.Adopt.Trim();
+        }
+        if (existing is not null && existing.Mode != a.Mode)
+        {
+            // Übernahme und ausgenommene Unterordner gehören zum bisherigen Modus; beim
+            // Wechsel entstehen ohnehin neue Sammlungen. Sonst ließe sich nicht umschalten.
+            Errors.Remove("Adopt");
+            a.AdoptId = null;
+            a.AdoptMap.Clear();
+            f.Adopt = null;
+            if (!a.IsSubfolders)
+            {
+                a.Exclude = [];
+                f.Exclude = null;
+            }
         }
         return a;
     }

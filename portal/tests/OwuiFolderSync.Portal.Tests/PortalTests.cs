@@ -303,6 +303,31 @@ public sealed class PortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Switching_back_to_single_folder_works()
+    {
+        var id = CreateArea();
+        var form = new KeyValuePair<string, string>[]
+        {
+            new("Form.Name", "Technik"), new("Form.Path", _share), new("Form.Mode", "folder"),
+            new("Form.ReadGroups", "OWUI-KB-Technik"), new("Form.EditGroups", Editors),
+            new("Form.UseDefaultInclude", "true"), new("Form.UseDefaultIgnore", "true"), new("Form.Enabled", "true"),
+            new("Form.Exclude", "_Archiv"), new("Form.Adopt", "Netz=kb-netz"),
+        };
+        var res = await Forms.PostAsync(Admin(), $"/admin/bereich/{id}", $"/admin/bereich/{id}", form);
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("bitte bestätigen", html);
+        Assert.Contains("werden geleert", html);
+        res = await Forms.PostAsync(Admin(), $"/admin/bereich/{id}", $"/admin/bereich/{id}", [.. form, new("Form.ConfirmMove", "true")]);
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        var a = Store.GetArea(id)!;
+        Assert.Equal("folder", a.Mode);
+        Assert.Equal("Technik", a.Name);
+        Assert.Empty(a.Exclude);
+        Assert.Empty(a.AdoptMap);
+        Assert.Null(a.AdoptId);
+    }
+
+    [Fact]
     public async Task Changing_mode_asks_for_confirmation()
     {
         var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
