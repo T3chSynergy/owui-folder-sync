@@ -28,6 +28,7 @@ public static class AuditLabels
         ["mode"] = "Modus",
         ["description"] = "Beschreibung",
         ["read_groups"] = "Lesegruppen",
+        ["write_groups"] = "Schreibgruppen",
         ["edit_groups"] = "Bearbeiter",
         ["include"] = "Dateitypen",
         ["ignore"] = "Ausschlussliste",

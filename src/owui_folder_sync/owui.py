@@ -6,12 +6,14 @@ ihre Leserechte setzen. Dateien überträgt ausschließlich oikb.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Self
 
 import httpx
 
 READ = "read"
+WRITE = "write"
 GROUP = "group"
 
 
@@ -97,9 +99,17 @@ class Model:
         ]
 
 
-def read_grants(group_ids: list[str]) -> frozenset[Grant]:
-    """Leserechte für genau diese Gruppen."""
-    return frozenset(Grant(GROUP, gid, READ) for gid in group_ids)
+def read_grants(group_ids: Sequence[str], write_ids: Sequence[str] = ()) -> frozenset[Grant]:
+    """Leserechte für genau diese Gruppen, dazu Lese- und Schreibrecht für ``write_ids``."""
+    return frozenset(
+        [Grant(GROUP, gid, READ) for gid in [*group_ids, *write_ids]]
+        + [Grant(GROUP, gid, WRITE) for gid in write_ids]
+    )
+
+
+def read_only(grants: frozenset[Grant]) -> frozenset[Grant]:
+    """Nur die Leserechte (für Modelle: Schreiben hieße, das Modell ändern zu dürfen)."""
+    return frozenset(g for g in grants if g.permission == READ)
 
 
 def _detail(response: httpx.Response) -> str:

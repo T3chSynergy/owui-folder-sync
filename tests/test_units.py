@@ -24,16 +24,17 @@ from owui_folder_sync.alerts import (
     RecordingAlerter,
     Severity,
 )
-from owui_folder_sync.config import Config, RuntimeSettings, SyncSettings, parse_config
+from owui_folder_sync.config import Config, ConfigError, RuntimeSettings, SyncSettings, parse_config
 from owui_folder_sync.discovery import Target, Unreachable, discover, short_hash
 from owui_folder_sync.logs import JsonFormatter, setup_logging
-from owui_folder_sync.owui import Group, Knowledge, read_grants
+from owui_folder_sync.owui import Group, Knowledge, read_grants, read_only
 from owui_folder_sync.reconcile import (
     LEGACY_DESCRIPTION,
     apply_plan,
     build_plan,
     clean_legacy_description,
     describe,
+    describe_grants,
     marker_of,
     resolve_groups,
 )
@@ -676,3 +677,57 @@ def test_error_hints() -> None:
     assert "openwebui.timeout" in hints[1]
     assert "Proxy" in sync.error_hints(["Server error '502 Bad Gateway' for url 'x'"])[0]
     assert sync.error_hints(["Datei gesperrt"]) == []
+
+
+def test_write_groups_get_read_and_write(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "A",
+                "path": "/x/a",
+                "mode": "folder",
+                "read_groups": ["G"],
+                "write_groups": ["W", "g"],
+            }
+        ],
+    )
+    a = _target(config)
+    assert a.source.all_groups == ["G", "W"]
+    state = State({a.key: Entry("k1", a.path, "A")})
+    knowledge = [Knowledge("k1", "A", "", read_grants(["g1"]))]
+    plan = build_plan(
+        config,
+        state,
+        targets=[a],
+        all_targets=[a],
+        unreachable=[],
+        groups=[Group("g1", "G", 2), Group("w1", "W", 1)],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+    (action,) = plan.collections
+    assert action.grants_change
+    assert action.grants == read_grants(["g1"], ["g1", "w1"])
+    assert describe_grants(action.grants - knowledge[0].grants, plan.group_names) == [
+        "Gruppe 'G' schreiben",
+        "Gruppe 'W' lesen",
+        "Gruppe 'W' schreiben",
+    ]
+    assert read_only(action.grants) == read_grants(["g1", "w1"])
+
+
+def test_write_groups_must_be_unique(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="doppelt"):
+        make_config(
+            tmp_path,
+            [
+                {
+                    "name": "A",
+                    "path": "/x/a",
+                    "mode": "folder",
+                    "read_groups": ["G"],
+                    "write_groups": ["W", "w"],
+                }
+            ],
+        )

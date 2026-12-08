@@ -13,6 +13,7 @@
     <dt>Eingebundener Ordner</dt><dd><code>@a.Path</code></dd>
     <dt>Modus</dt><dd>@(a.IsSubfolders ? "Jeder Unterordner wird eine eigene Wissenssammlung" : "Der Ordner wird eine Wissenssammlung")</dd>
     <dt>Lesegruppen in Open WebUI</dt><dd>@string.Join(", ", a.ReadGroups)</dd>
+    @if (a.WriteGroups.Count > 0) { <dt>Schreibgruppen in Open WebUI</dt><dd>@string.Join(", ", a.WriteGroups)</dd> }
     @if (Model.IsAdmin) { <dt>Bearbeiter (Windows-Gruppen)</dt><dd>@string.Join(", ", a.EditGroups) · <a asp-page="/Admin/Edit" asp-route-id="@a.Id">Einstellungen des Bereichs</a></dd> }
 </dl>
 

@@ -61,6 +61,7 @@ public sealed partial class AreaValidator(IOptions<PortalOptions> options, IGrou
             e.Add(nameof(a.ReadGroups), "Mindestens eine Lesegruppe angeben.");
         }
         CheckUnique(a.ReadGroups, nameof(a.ReadGroups), e);
+        CheckUnique(a.WriteGroups, nameof(a.WriteGroups), e);
         CheckUnique(a.EditGroups, nameof(a.EditGroups), e);
         foreach (var g in a.EditGroups.Where(g => !directory.Exists(g)))
         {

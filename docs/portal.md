@@ -27,13 +27,16 @@ sich nur die Datenbank `portal.db`; das Portal ruft Open WebUI nie selbst auf.
 
 | Rolle | Wer | Darf |
 | --- | --- | --- |
-| Admin | Mitglieder der Gruppen in `Portal:AdminGroups` | alle Bereiche anlegen, ändern, löschen; Windows-Gruppen, Lesegruppen, Befehle davor/danach, Löschschutz, `adopt`; Zeitpläne, Gesamtlauf starten, alle Aufträge abbrechen; verwaiste Sammlungen löschen; Verlauf aller Läufe und Änderungsprotokoll |
+| Admin | Mitglieder der Gruppen in `Portal:AdminGroups` | alle Bereiche anlegen, ändern, löschen; Windows-Gruppen, Lese- und Schreibgruppen, Befehle davor/danach, Löschschutz, `adopt`; Zeitpläne, Gesamtlauf starten, alle Aufträge abbrechen; verwaiste Sammlungen löschen; Verlauf aller Läufe und Änderungsprotokoll |
 | Bearbeiter | Mitglieder der **Bearbeiter-Gruppen** eines Bereichs | nur ihre Bereiche: Unterordner an/aus, Dateitypen, Ausschlussliste, Vorschau, Sofort-Replikation und deren Abbruch, Zeitpläne und Verlauf des Bereichs ansehen |
 | alle anderen | angemeldete Windows-Benutzer | sehen eine leere Übersicht |
 
 Die **Lesegruppen** (wer die Sammlung in Open WebUI lesen darf) sind etwas
 anderes als die Bearbeiter-Gruppen: Sie heißen wie im ADFS-Gruppen-Claim und
 werden vom Sync in Open WebUI gesetzt, siehe [architecture.md](architecture.md).
+Die optionalen **Schreibgruppen** bekommen zusätzlich Schreibrecht. Open WebUI
+zeigt nur damit den Inhalt einer Sammlung an, also welche Dateien wie
+eingelesen wurden. Änderungen dort überschreibt der nächste Lauf.
 
 Gruppen ohne Domäne (`OWUI-KB-Vertrieb-Pflege`) werden mit `Portal:DefaultDomain`
 ergänzt. Die Mitgliedschaft prüft Windows anhand des Anmelde-Tokens
@@ -233,7 +236,7 @@ tägliche Aufgabe.
 
 SQLite-Datei im Datenordner (`C:\ProgramData\owui-folder-sync\portal.db`), im
 WAL-Modus, damit Portal und Sync gleichzeitig darauf zugreifen können. Das
-Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 3, in
+Schema steht in `src/owui_folder_sync/portal_schema.sql` (Version 4, in
 `PRAGMA user_version`). Wer was schreibt:
 
 | Tabelle | Schreibt |

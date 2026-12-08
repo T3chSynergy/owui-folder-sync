@@ -146,6 +146,8 @@ def _print_summary(config: Config, out: TextIO, areas: int = 0) -> None:
         print(f"- {src.name} [{mode}]", file=out)
         print(f"    Pfad:        {src.path}", file=out)
         print(f"    Lesegruppen: {', '.join(src.read_groups)}", file=out)
+        if src.write_groups:
+            print(f"    Schreiben:   {', '.join(src.write_groups)}", file=out)
         if src.exclude:
             print(f"    Ausgenommen: {', '.join(src.exclude)}", file=out)
         if src.disabled_subfolders:

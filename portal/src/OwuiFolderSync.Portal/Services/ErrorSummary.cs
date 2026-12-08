@@ -16,6 +16,7 @@ public sealed record ErrorSummary(
         ["Mode"] = "Modus",
         ["EditGroups"] = "Bearbeiter",
         ["ReadGroups"] = "Lesegruppen",
+        ["WriteGroups"] = "Schreibgruppen",
         ["Adopt"] = "Vorhandene Sammlung",
         ["ModelTemplate"] = "Modellvorlage",
         ["Include"] = "Dateitypen",

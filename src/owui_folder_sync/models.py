@@ -22,7 +22,7 @@ from typing import Any
 
 from owui_folder_sync.config import Mode
 from owui_folder_sync.discovery import Target
-from owui_folder_sync.owui import Knowledge, Model, OpenWebUI, OpenWebUIError
+from owui_folder_sync.owui import Knowledge, Model, OpenWebUI, OpenWebUIError, read_only
 from owui_folder_sync.reconcile import CollectionAction, ModelStep, ReconcilePlan, describe
 from owui_folder_sync.state import State
 
@@ -146,7 +146,7 @@ def _sync_model(
                     model.base_model_id,
                     model.meta,
                     model.params,
-                    action.grants or frozenset(),
+                    read_only(action.grants or frozenset()),
                 )
             )
             log.info("Modell %s aus Vorlage %r angelegt", model_id, template_id, extra=extra)
@@ -161,10 +161,10 @@ def _sync_model(
                     ]
                     client.update_model_meta(existing, meta)
                     log.info("Sammlung als Wissen am Modell %s angehängt", model_id, extra=extra)
-            if action.grants is not None and existing.grants != action.grants:
+            if action.grants is not None and existing.grants != read_only(action.grants):
                 step.grants_changed = True
                 if not dry_run:
-                    client.set_model_access(model_id, action.grants)
+                    client.set_model_access(model_id, read_only(action.grants))
                     log.info("Rechte am Modell %s angeglichen", model_id, extra=extra)
     except OpenWebUIError as exc:
         step.error = str(exc)

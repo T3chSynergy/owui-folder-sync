@@ -328,6 +328,21 @@ public sealed class PortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Write_groups_are_saved_and_shown()
+    {
+        var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
+        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich",
+            AreaForm(path, ("Form.Adopt", ""), ("Form.WriteGroups", "OWUI-KB-Vertrieb-Pflege\nowui-kb-vertrieb-pflege")));
+        Assert.Equal(HttpStatusCode.Redirect, res.StatusCode);
+        var a = Assert.Single(Store.ListAreas());
+        Assert.Equal(["OWUI-KB-Vertrieb-Pflege"], a.WriteGroups);
+        var html = await Admin().GetStringAsync($"/bereich/{a.Id}");
+        Assert.Contains("Schreibgruppen in Open WebUI", html);
+        html = await Admin().GetStringAsync($"/admin/bereich/{a.Id}");
+        Assert.Contains("OWUI-KB-Vertrieb-Pflege</textarea>", html);
+    }
+
+    [Fact]
     public async Task Changing_mode_asks_for_confirmation()
     {
         var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
