@@ -25,7 +25,7 @@ from owui_folder_sync.alerts import (
     Severity,
 )
 from owui_folder_sync.config import Config, ConfigError, RuntimeSettings, SyncSettings, parse_config
-from owui_folder_sync.discovery import Target, Unreachable, discover, short_hash
+from owui_folder_sync.discovery import Target, Unreachable, discover, root_problem, short_hash
 from owui_folder_sync.logs import JsonFormatter, setup_logging
 from owui_folder_sync.owui import Group, Knowledge, read_grants
 from owui_folder_sync.reconcile import (
@@ -125,7 +125,21 @@ def test_discover_unreachable_root(tmp_path: Path) -> None:
     )
     result = discover(config)
     assert result.targets == []
-    assert "nicht gefunden" in result.unreachable[0].reason
+    reason = result.unreachable[0].reason
+    assert "nicht erreichbar" in reason and "nicht gefunden" in reason
+
+
+def test_root_problem_names_the_cause(tmp_path: Path) -> None:
+    file = tmp_path / "datei.txt"
+    file.write_text("x", encoding="utf-8")
+    assert root_problem(tmp_path) is None
+    assert "kein Ordner" in (root_problem(file) or "")
+    denied = OSError(13, "Permission denied")
+    denied.winerror = 5  # type: ignore[attr-defined]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "stat", lambda *_a, **_k: (_ for _ in ()).throw(denied))
+        problem = root_problem(tmp_path) or ""
+    assert "Windows-Fehler 5" in problem and "Leserechte" in problem
 
 
 def test_short_hash_is_stable() -> None:

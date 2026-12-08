@@ -12,11 +12,52 @@ Sammlung als „verwaist“ gelten.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from owui_folder_sync.config import Config, Mode, Source, SyncSettings, source_key
+
+# Häufige Windows-Fehler beim Zugriff auf eine Freigabe → Hinweis für Admins
+_WIN_HINTS = {
+    2: "Ordner nicht gefunden: Pfad prüfen.",
+    3: "Pfad nicht gefunden: Pfad prüfen.",
+    5: "Zugriff verweigert: dem Dienstkonto Leserechte auf Freigabe und Ordner geben.",
+    53: "Server oder Freigabe nicht gefunden: Namen, DNS und Erreichbarkeit prüfen.",
+    64: "Netzwerkverbindung abgebrochen: Server erreichbar?",
+    67: "Freigabe gibt es nicht: Freigabenamen prüfen.",
+    86: "Anmeldung am Fileserver fehlgeschlagen: Kennwort des Dienstkontos prüfen.",
+    1326: "Anmeldung am Fileserver fehlgeschlagen: Konto oder Kennwort prüfen.",
+    1311: "Kein Anmeldeserver erreichbar: Verbindung zur Domäne prüfen.",
+}
+_POSIX_HINTS = {
+    errno.ENOENT: "Ordner nicht gefunden: Pfad prüfen.",
+    errno.EACCES: "Zugriff verweigert: dem Dienstkonto Leserechte geben.",
+}
+
+
+def root_problem(root: Path) -> str | None:
+    """Warum der konfigurierte Ordner nicht nutzbar ist, mit der Meldung des Systems.
+
+    ``None``, wenn er ein lesbarer Ordner ist.
+    """
+    try:
+        info = root.stat()
+    except OSError as exc:
+        winerror = getattr(exc, "winerror", None)
+        detail = exc.strerror or str(exc)
+        if winerror:
+            detail = f"{detail} (Windows-Fehler {winerror})"
+            hint = _WIN_HINTS.get(winerror)
+        else:
+            hint = _POSIX_HINTS.get(exc.errno or 0)
+        hint = hint or "Pfad prüfen und dem Dienstkonto Leserechte auf Freigabe und Ordner geben."
+        return f"nicht erreichbar: {detail}. {hint}"
+    if not stat.S_ISDIR(info.st_mode):
+        return "ist kein Ordner, sondern eine Datei. Pfad prüfen."
+    return None
 
 
 def short_hash(key: str) -> str:
@@ -76,14 +117,8 @@ def discover(config: Config, skip: dict[str, str] | None = None) -> Discovery:
         settings = config.settings_for(src)
         root = Path(src.path)
         try:
-            if not root.is_dir():
-                result.unreachable.append(
-                    Unreachable(
-                        src,
-                        f"Ordner nicht gefunden oder nicht erreichbar: {src.path}. Pfad prüfen "
-                        "und dem Dienstkonto Leserechte auf Freigabe und Ordner geben.",
-                    )
-                )
+            if (problem := root_problem(root)) is not None:
+                result.unreachable.append(Unreachable(src, f"{src.path}: {problem}"))
                 continue
             if src.mode is Mode.FOLDER:
                 result.targets.append(
