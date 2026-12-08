@@ -289,6 +289,20 @@ public sealed class PortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Empty_name_and_path_show_errors_at_the_top()
+    {
+        var res = await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich",
+            AreaForm("", ("Form.Name", ""), ("Form.MaxFileSize", "viel")));
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("Nicht gespeichert.", html);
+        Assert.Contains("<a href=\"#Form_Name\">Name</a>: Name fehlt.", html);
+        Assert.Contains("<a href=\"#Form_MaxFileSize\">Größte Datei</a>", html);
+        Assert.True(html.IndexOf("Nicht gespeichert.", StringComparison.Ordinal) < html.IndexOf("id=\"Form_Name\"", StringComparison.Ordinal));
+        Assert.Empty(Store.ListAreas());
+    }
+
+    [Fact]
     public async Task Changing_mode_asks_for_confirmation()
     {
         var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
@@ -298,7 +312,11 @@ public sealed class PortalTests : IDisposable
         var form = AreaForm(path, ("Form.Adopt", ""), ("Form.Mode", "subfolders"), ("Form.Name", "Vertrieb – {subfolder}"));
         var res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}", form);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        Assert.Contains("Bitte bestätigen", await res.Content.ReadAsStringAsync());
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("bitte bestätigen", html);
+        // Hinweis steht oben vor dem ersten Feld, Speichern in der festen Leiste unten
+        Assert.True(html.IndexOf("bitte bestätigen", StringComparison.Ordinal) < html.IndexOf("id=\"Form_Name\"", StringComparison.Ordinal));
+        Assert.Contains("class=\"actions\"", html);
         Assert.Equal("folder", Store.GetArea(a.Id)!.Mode);
 
         res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}",

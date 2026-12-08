@@ -1,0 +1,13 @@
+@model ErrorSummary
+@if (Model.Errors.Count > 0)
+{
+    <div class="flash error" role="alert">
+        <strong>Nicht gespeichert.</strong> Bitte diese Angaben prüfen:
+        <ul>
+            @foreach (var (anchor, label, message) in Model.Items)
+            {
+                <li><a href="@anchor">@label</a>: @message</li>
+            }
+        </ul>
+    </div>
+}

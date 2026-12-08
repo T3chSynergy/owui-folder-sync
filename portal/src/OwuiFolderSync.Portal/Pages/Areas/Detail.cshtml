@@ -7,6 +7,7 @@
 <p class="crumbs"><a asp-page="/Index">Bereiche</a> /</p>
 <h1>@a.Name @if (!a.Enabled) { <span class="badge">ausgeschaltet</span> }</h1>
 @if (!string.IsNullOrEmpty(a.Description)) { <p>@a.Description</p> }
+<partial name="_ErrorSummary" model="@(new ErrorSummary(Model.Errors, Ids: new Dictionary<string, string> { ["Include"] = "IncludeText", ["Ignore"] = "IgnoreText", ["DisabledSubfolders"] = "unterordner" }))" />
 
 <dl class="facts">
     <dt>Eingebundener Ordner</dt><dd><code>@a.Path</code></dd>
@@ -63,7 +64,7 @@
 </section>
 
 <form method="post" asp-page-handler="Settings">
-<section>
+<section id="unterordner">
     <h2>Unterordner</h2>
     @if (Model.Subfolders.Error is not null) { <p class="flash error">@Model.Subfolders.Error</p> }
     <p class="small">
@@ -142,8 +143,11 @@
         </div>
     </div>
     @foreach (var e in Model.Errors.GetValueOrDefault("DisabledSubfolders") ?? []) { <p class="field-error">@e</p> }
-    <button type="submit">Speichern</button>
 </section>
+<div class="actions">
+    <button type="submit">Unterordner und Dateien speichern</button>
+    <span class="small">Gilt ab der nächsten Replikation. Die Vorschau zeigt den gespeicherten Stand.</span>
+</div>
 </form>
 
 <section>

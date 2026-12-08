@@ -6,7 +6,7 @@
 }
 <p class="crumbs"><a asp-page="/Admin/Schedules">Zeitpläne</a> /</p>
 <h1>@ViewData["Title"]</h1>
-@if (Model.Errors.Count > 0) { <p class="flash error">Bitte die markierten Angaben prüfen.</p> }
+<partial name="_ErrorSummary" model="new ErrorSummary(Model.Errors)" />
 
 <form method="post">
 <section>
@@ -24,7 +24,7 @@
     <input asp-for="Form.Time" placeholder="06:00" />
     @foreach (var e in Model.ErrorsFor("Time")) { <p class="field-error">@e</p> }
 
-    <fieldset>
+    <fieldset id="Form_Days">
         <legend>Wochentage</legend>
         @for (var i = 0; i < 7; i++)
         {
@@ -35,8 +35,11 @@
 
     <label class="check"><input type="checkbox" asp-for="Form.Enabled" /> Zeitplan eingeschaltet</label>
     <p class="small">Ein Bereichs-Zeitplan synchronisiert nur diesen Bereich und markiert nichts als „verwaist“. Das übernimmt der Gesamtlauf.</p>
-    <button type="submit">Speichern</button>
 </section>
+<div class="actions">
+    <button type="submit">Speichern</button>
+    <a asp-page="/Admin/Schedules">Abbrechen</a>
+</div>
 </form>
 
 @if (Model.Id is not null)

@@ -99,14 +99,12 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
             DisabledSubfolders = existing.DisabledSubfolders;
         }
         var area = ToArea(existing);
-        if (Errors.Count == 0)
+        // alle Fehler auf einmal zeigen, nicht erst nach dem nächsten Speichern
+        foreach (var (field, list) in validator.ValidateArea(area, store.ListAreas()))
         {
-            foreach (var (field, list) in validator.ValidateArea(area, store.ListAreas()))
+            foreach (var msg in list)
             {
-                foreach (var msg in list)
-                {
-                    Errors.Add(field, msg);
-                }
+                Errors.Add(field, msg);
             }
         }
         if (Errors.Count > 0)
@@ -191,9 +189,9 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         var a = new Area
         {
             Id = existing?.Id ?? 0,
-            Name = f.Name.Trim(),
-            Path = f.Path.Trim(),
-            Mode = f.Mode,
+            Name = (f.Name ?? "").Trim(), // leeres Feld kommt als null an
+            Path = (f.Path ?? "").Trim(),
+            Mode = f.Mode ?? AreaModes.Folder,
             Description = f.Description,
             ReadGroups = Patterns.ParseList(f.ReadGroups),
             EditGroups = Patterns.ParseList(f.EditGroups),
