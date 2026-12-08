@@ -66,7 +66,7 @@
     </div>
     <label asp-for="Form.WriteGroups">Schreibgruppen in Open WebUI (optional, eine je Zeile): dürfen die Sammlungen öffnen und die eingelesenen Dateien ansehen</label>
     <textarea asp-for="Form.WriteGroups" rows="2" placeholder="OWUI-KB-Vertrieb-Pflege"></textarea>
-    <p class="small">Open WebUI zeigt den Inhalt einer Sammlung nur mit Schreibrecht. Änderungen dort überschreibt der nächste Lauf; Modelle aus der Vorlage bleiben für diese Gruppen nur lesbar.</p>
+    <p class="small">Open WebUI zeigt den Inhalt einer Sammlung nur mit Schreibrecht. Änderungen an der Sammlung überschreibt der nächste Lauf. Modelle aus der Vorlage bekommen dieselben Rechte.</p>
     @foreach (var e in Model.ErrorsFor("WriteGroups")) { <p class="field-error">@e</p> }
 </section>
 

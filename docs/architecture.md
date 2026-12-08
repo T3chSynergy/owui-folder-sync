@@ -371,7 +371,8 @@ Weitere Regeln:
   `read_groups` genannten Gruppen mit Leserecht und die in `write_groups`
   genannten mit Lese- und Schreibrecht, nichts weiter. Von Hand in Open WebUI
   ergänzte Rechte werden beim nächsten Lauf wieder entfernt. Modelle aus
-  `model_template` bekommen für alle diese Gruppen nur Leserecht.
+  `model_template` bekommen dieselben Rechte wie ihre Sammlung; Schreibgruppen
+  können das Modell also ändern (Wissen und Rechte gleicht der Sync wieder an).
 
 ### Gruppen aus ADFS über OIDC
 
