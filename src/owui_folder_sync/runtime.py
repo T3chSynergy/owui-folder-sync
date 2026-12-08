@@ -112,7 +112,7 @@ def load_api_key(config: Config) -> str:
     return key
 
 
-def store_api_key(config: Config, key: str) -> Path:
+def store_api_key(config: Config, key: str) -> None:
     """API-Key in die konfigurierte Datei schreiben (unter Windows DPAPI-verschlüsselt)."""
     file = Path(config.openwebui.api_key_file)
     data = key.strip().encode("utf-8")
@@ -120,7 +120,6 @@ def store_api_key(config: Config, key: str) -> Path:
         data = _dpapi_protect(data)
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_bytes(data)
-    return file
 
 
 class LockError(Exception):

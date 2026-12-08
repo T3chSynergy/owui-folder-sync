@@ -209,8 +209,9 @@ def main(argv: Sequence[str] | None = None) -> int:  # noqa: PLR0911
         if not key:
             print("Kein API-Key auf der Standardeingabe.", file=sys.stderr)
             return ExitCode.ABORTED
-        file = runtime.store_api_key(config, key)
-        print(f"API-Key gespeichert: {file}")
+        runtime.store_api_key(config, key)
+        # nur der Pfad aus der Konfiguration, nichts vom Key selbst
+        print(f"API-Key gespeichert: {config.openwebui.api_key_file}")
         return ExitCode.OK
 
     dry_run = args.command == "plan"
