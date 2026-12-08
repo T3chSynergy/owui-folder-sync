@@ -24,6 +24,14 @@ damit die KI bei Fragen zu diesen Inhalten unterstützen kann.
   Bereich oder sofort auf Knopfdruck im Portal).
 - **Lesender Zugriff je Bereich.** Jede Wissenssammlung wird in Open WebUI über
   Berechtigungen nur für die zuständigen Bereiche (Gruppen) lesend freigegeben.
+  Optionale Schreibgruppen sehen zusätzlich, welche Dateien wie eingelesen
+  wurden.
+
+![Bereichsseite im Self-Service-Portal: Unterordner an- und ausschalten, Dateitypen pflegen, sofort replizieren](docs/bilder/portal-bereich.png)
+
+*Bereichsseite im Self-Service-Portal (Beispieldaten): Fachbereiche schalten
+Unterordner an und aus, pflegen Dateitypen und Ausschlussliste und stoßen eine
+Replikation an.*
 
 ## Funktionsweise
 
@@ -43,7 +51,8 @@ beschäftigen. Dieses Projekt kümmert sich um:
 1. die **Konfiguration**, welche Ordner zu welchen Sammlungen werden,
 2. das **Ermitteln der Ordner** (inkl. Unterordner-Modus),
 3. das **Steuern von oikb** für jede Sammlung,
-4. das **Setzen der Leseberechtigungen** für die zuständigen Bereiche,
+4. das **Setzen der Rechte** für die zuständigen Bereiche (Lesen, optional
+   Schreiben),
 5. auf Wunsch ein **Modell je Sammlung** aus einer Vorlage,
 6. den **zeitgesteuerten Betrieb** mit Portal, Logging und Alarmen.
 
@@ -84,26 +93,34 @@ Entscheidungen:
 - **Verwaiste Sammlungen** (Ordner gelöscht oder umbenannt) werden gemeldet und
   nur auf ausdrücklichen Wunsch eines Admins gelöscht (`orphans --delete` oder
   Portal). In der Beschreibung der Sammlung steht nur der Text aus `description`.
-- **Leserechte** je Bereich über eigene AD-Gruppen. Sie kommen per OIDC aus
-  ADFS nach Open WebUI; fehlt eine Gruppe noch (niemand hat sich angemeldet),
-  legt das Tool sie mit exakt diesem Namen an. Besitzer der Sammlungen ist ein
-  Admin-Dienstkonto.
+- **Ordner umgezogen** (z. B. neuer Fileserver): Ändert sich nur der Pfad eines
+  Eintrags bzw. Bereichs, ziehen seine Sammlungen mit um. Übertragen wird nur
+  der Unterschied; Modelle und Links bleiben erhalten.
+- **Leserechte** je Bereich über eigene AD-Gruppen, optional **Schreibgruppen**
+  mit Lese- und Schreibrecht (nur damit zeigt Open WebUI den Inhalt einer
+  Sammlung an). Die Gruppen kommen per OIDC aus ADFS nach Open WebUI; fehlt eine
+  noch (niemand hat sich angemeldet), legt das Tool sie mit exakt diesem Namen
+  an. Besitzer der Sammlungen ist ein Admin-Dienstkonto.
 - **Ein Modell je Sammlung** auf Wunsch: Mit `model_template` (ID eines Modells
   in Open WebUI) legt der Sync je Sammlung einmalig ein Modell nach diesem
-  Vorbild an, mit der Sammlung als Wissen und denselben Leserechten. Danach
-  pflegt er nur noch Wissen und Rechte.
+  Vorbild an, mit der Sammlung als Wissen und denselben Rechten wie die
+  Sammlung. Danach pflegt er nur noch Wissen und Rechte.
 - **Vorhandene Sammlungen** lassen sich über `adopt` (ID der Sammlung)
   übernehmen; Dateien mit gleichem Namen, Ordner und Inhalt werden dabei nicht
   neu hochgeladen. `plan` zeigt vorher genau, was sich ändert.
 - **Dateitypen** als Positivliste, eine **Ausschlussliste** für Ordner- und
   Dateinamen und ein **Größenlimit** (Vorgabe 1 GB), alles global und je
-  Eintrag einstellbar.
+  Eintrag einstellbar. Steht vor Open WebUI ein IIS mit Standardeinstellung,
+  nimmt er nur etwa 28,6 MB je Datei an, siehe
+  [Upload-Grenze am Proxy](docs/installation-windows.md#upload-grenze-am-proxy).
 - **Zeitsteuerung** über die Zeitpläne des Portals unter einem gMSA, ohne Portal
   über die Windows-Aufgabenplanung.
 - **Self-Service-Portal** (optional, ASP.NET Core im IIS mit Windows-Anmeldung):
   Admins legen Bereiche an und ordnen Windows-Gruppen zu; die Fachbereiche
   schalten Unterordner an und aus, pflegen Dateitypen und Ausschlussliste und
-  stoßen eine Sofort-Replikation an. Der App-Pool ist zugleich der Sync-Dienst:
+  stoßen eine Sofort-Replikation an. Fehler beim Speichern stehen gesammelt oben
+  auf der Seite, die Schaltfläche zum Speichern bleibt beim Scrollen sichtbar.
+  Der App-Pool ist zugleich der Sync-Dienst:
   Zeitpläne je Bereich und für den Gesamtlauf, grober Stand laufender
   Synchronisationen und Abbrechen nach der aktuellen Datei, Wächter. Mit
   Verlauf, Änderungsprotokoll, verwaisten Sammlungen und Befehlen vor/nach der

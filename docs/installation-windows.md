@@ -127,7 +127,9 @@ Hinweise:
   [bekannte Eigenheit](architecture.md#bekannte-eigenheit-von-oikb)); der
   Probelauf in Schritt 6 zeigt das.
 - Neue Gruppenmitgliedschaften gelten für das gMSA ab der nächsten Anmeldung,
-  also beim nächsten Start der Aufgabe.
+  also beim nächsten Start der Aufgabe. Mit Portal erst nach `iisreset`, weil
+  der IIS die Anmeldung des App-Pool-Kontos zwischenspeichert (siehe
+  [Fehlersuche](#fehlersuche)).
 
 ## Schritt 3: Programm installieren
 
@@ -324,7 +326,8 @@ Abnahme-Checkliste (zuerst gegen die Test-Instanz):
       0 oder 1; Ereignis 1000 bzw. 1001.
 - [ ] E2 In Open WebUI: Sammlungen mit den erwarteten Namen, Beschreibung nur
       mit dem Text aus `description` (sonst leer), Besitzer ist das Dienstkonto, Leserecht
-      genau für die Gruppen aus `read_groups`, Dateien vollständig.
+      genau für die Gruppen aus `read_groups` (und Lese- und Schreibrecht für
+      `write_groups`, falls gesetzt), Dateien vollständig.
 - [ ] E3 Ein Benutzer aus einer Lesegruppe meldet sich per ADFS an und sieht die
       Sammlung, ein Benutzer ohne die Gruppe sieht sie nicht.
 - [ ] E4 Ein zweiter Lauf direkt danach überträgt nichts (Probelauf zeigt
@@ -374,9 +377,12 @@ Unterschieden zum Server:
 Geprüft werden: Installation inklusive Rechten und Aufgaben, API-Key per DPAPI
 unter dem Dienstkonto (der Admin kann ihn nicht entschlüsseln), Probelauf und
 zwei Läufe als geplante Aufgaben unter dem Dienstkonto, Exit-Code 3 bei falschem
-API-Key und die Einträge im Ereignisprotokoll. Ob owui-folder-sync die echte API
-von Open WebUI richtig bedient, prüft der Integrationstest gegen Open WebUI in
-Docker.
+API-Key und die Einträge im Ereignisprotokoll. Danach installiert der Job das
+Portal mit `Install-OwuiPortal.ps1` als Anwendung in einer vorhandenen
+IIS-Website und prüft Anmeldung, Bereich anlegen, Sofort-Replikation, Verlauf,
+Recycling des App-Pools während eines Laufs, Abbrechen und den Wächter (siehe
+[portal.md](portal.md#entwicklung)). Ob owui-folder-sync die echte API von Open
+WebUI richtig bedient, prüft der Integrationstest gegen Open WebUI in Docker.
 
 Ein normales Konto mit Kennwort (`-ServiceAccount 'FIRMA\svc-owui-sync'`, bei
 `Set-OwuiApiKey.ps1` `-ServiceAccountCredential`) kann man auf einem
@@ -418,8 +424,13 @@ wiederholen.
 | `Set-OwuiApiKey.ps1`: Aufgabe fehlgeschlagen | Meldung in `logs\api-key-import.txt`; meist die beiden ersten Zeilen dieser Tabelle. |
 | „413 Request Entity Too Large“, Hinweis auf Proxy | Der Webserver vor Open WebUI nimmt so große Uploads nicht an, siehe [Upload-Grenze am Proxy](#upload-grenze-am-proxy). |
 | „The read operation timed out“ | Open WebUI braucht länger als `openwebui.timeout` (Vorgabe 120 Sekunden), etwa bei großen Dateien. In `config.yaml` z. B. `timeout: 600` unter `openwebui` setzen. |
-| „502 Bad Gateway“ oder „504 Gateway Timeout“ | Der Proxy vor Open WebUI hat aufgegeben, oft wegen seines eigenen Zeitlimits. Den Abgleich wiederholt der Sync zweimal, Uploads oikb selbst. Bleibt der Fehler, Zeitlimit am Proxy erhöhen; der nächste Lauf holt das Fehlende nach. |
+| „502 Bad Gateway“, „503“ oder „504 Gateway Timeout“ | Der Proxy vor Open WebUI hat aufgegeben, oft wegen seines eigenen Zeitlimits. Den Abgleich wiederholt der Sync nach 5 und 15 Sekunden, Uploads oikb selbst. Bleibt der Fehler, Zeitlimit am Proxy erhöhen; der nächste Lauf holt das Fehlende nach. |
 | Umlaute in `letzter-*.txt` falsch | Datei als UTF-8 öffnen (z. B. `Get-Content -Encoding UTF8`). |
+
+Von Hand unter dem gMSA starten: `Start-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Probelauf`
+und danach `logs\letzter-plan.txt` lesen. Der direkte Aufruf von
+`owui-folder-sync.exe` in einer Admin-Sitzung läuft unter dem Admin-Konto, also
+ohne Zugriff auf den Key des gMSA und mit anderen Rechten auf den Shares.
 
 ### Upload-Grenze am Proxy
 
@@ -450,11 +461,6 @@ Zwei Wege:
   `sslFlags` mit Client-Zertifikaten zusätzlich `serverRuntime/uploadReadAheadSize`;
   nginx: `client_max_body_size`. Für große Dateien auch `openwebui.timeout`
   erhöhen (z. B. 600).
-
-Von Hand unter dem gMSA starten: `Start-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Probelauf`
-und danach `logs\letzter-plan.txt` lesen. Der direkte Aufruf von
-`owui-folder-sync.exe` in einer Admin-Sitzung läuft unter dem Admin-Konto, also
-ohne Zugriff auf den Key des gMSA und mit anderen Rechten auf den Shares.
 
 ## Deinstallation
 

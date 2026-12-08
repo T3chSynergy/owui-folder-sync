@@ -14,6 +14,8 @@ zu. Die Mitglieder dieser Gruppen pflegen ihren Bereich selbst:
 - sehen die letzten Läufe und die zugehörigen Wissenssammlungen (mit Link in
   Open WebUI).
 
+![Bereichsseite eines Bearbeiters mit Replikation, Zeitplänen und Unterordnern](bilder/portal-bereich.png)
+
 Admins legen außerdem **Zeitpläne** an, je Bereich und für den Gesamtlauf. Der
 App-Pool des Portals ist damit zugleich der **Sync-Dienst**: Er führt die
 Zeitpläne aus, startet die Synchronisation und kann sie abbrechen. Rechte auf
@@ -47,7 +49,7 @@ erneuter Anmeldung am Rechner des Benutzers.
 
 Ein Bereich entspricht einem Eintrag unter `sources` in `config.yaml` und hat
 dieselben Einstellungen (Modus `folder` oder `subfolders`, Dateitypen,
-Größenlimit, Löschschutz, `adopt`, Lesegruppen). Der Sync liest bei jedem Lauf
+Größenlimit, Löschschutz, `adopt`, Lese- und Schreibgruppen). Der Sync liest bei jedem Lauf
 alle eingeschalteten Bereiche aus `portal.db` und hängt sie an die Einträge aus
 `config.yaml` an.
 
@@ -78,23 +80,29 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
   nicht und zeigt den Ordner dann als eingeschaltet).
 - **Prüfungen**: Beim Speichern prüft das Portal Name, Pfad, Muster und
   Bearbeiter-Gruppen (gibt es sie in Windows?) und dass sich der Ordner nicht mit
-  einem anderen Bereich überschneidet. „Prüfen“ ruft zusätzlich
-  `owui-folder-sync validate` auf und findet so auch Überschneidungen mit den
-  Einträgen aus `config.yaml`. Ein ungültiger Bereich (z. B. nach einer
+  einem anderen Bereich überschneidet. Findet es etwas, speichert es nichts und
+  zeigt oben auf der Seite alle Fehler auf einmal („Nicht gespeichert. Bitte
+  diese Angaben prüfen“), jeweils mit Link zum Feld. Die Schaltfläche zum
+  Speichern sitzt in einer Leiste, die beim Scrollen am unteren Rand sichtbar
+  bleibt. „Konfiguration prüfen“ (nur Admins) ruft zusätzlich
+  `owui-folder-sync validate` für den gespeicherten Stand auf und findet so auch
+  Überschneidungen mit den Einträgen aus `config.yaml`; das Ergebnis steht oben.
+  Ein ungültiger Bereich (z. B. nach einer
   Änderung an `config.yaml`) wird vom Sync übersprungen (Ereignis 2007); in
   diesem Lauf werden dann keine Sammlungen als verwaist markiert.
 - **Modellvorlage** (nur Admins, optional): ID eines Modells in Open WebUI.
   Der Sync legt dann je Sammlung des Bereichs einmalig ein eigenes Modell nach
-  diesem Vorbild an, mit der Sammlung als Wissen und denselben Lesegruppen; die
-  Bereichsseite verlinkt es („Modell“). Danach pflegt der Sync nur Wissen und
-  Rechte. Details in [architecture.md](architecture.md#ein-modell-je-sammlung-model_template).
+  diesem Vorbild an, mit der Sammlung als Wissen und denselben Rechten wie die
+  Sammlung (Schreibgruppen dürfen das Modell also ändern); die Bereichsseite
+  verlinkt es („Modell“). Danach pflegt der Sync nur Wissen und Rechte. Details in [architecture.md](architecture.md#ein-modell-je-sammlung-model_template).
 - **Ordner ändern** (nur Admins), z. B. beim Umzug auf einen anderen
   Fileserver: Die Sammlungen ziehen mit um. Im Modus „Unterordner“ behält jeder
   Unterordner die Sammlung des gleichnamigen bisherigen Unterordners. Hochgeladen
   wird nur, was sich unterscheidet; was am neuen Ort fehlt, wird aus der Sammlung
   gelöscht (Löschschutz). Den Namen des Bereichs nicht im selben Schritt ändern,
-  sonst entstehen neue Sammlungen. Das Portal weist vor dem Speichern darauf hin
-  und speichert erst nach Bestätigung.
+  sonst entstehen neue Sammlungen. Das Portal weist oben auf der Seite darauf
+  hin und speichert erst, wenn die Bestätigung angekreuzt ist. `plan` und die
+  Vorschau zeigen danach `[Ordner umgezogen]` mit dem bisherigen Ordner.
 - **Modus ändern** (nur Admins): Die Sammlungen gehören dann zu anderen
   Ordnern. Beim nächsten Lauf entstehen neue Sammlungen (alles wird neu
   hochgeladen und indexiert), die bisherigen werden verwaist. Das Portal zeigt
@@ -320,6 +328,14 @@ Das Portal läuft unter **demselben Dienstkonto** wie der Sync, denn es startet
 ihn: Der Sync läuft unter dem Konto des App-Pools und liest den API-Key per DPAPI
 aus dessen Benutzerprofil. Das Konto braucht Leserechte auf den Ordnern und
 Schreibrechte im Datenordner (Lesegruppe bzw. `Initialize-OwuiDataDir.ps1`).
+Kommt das Dienstkonto neu in eine Gruppe, gilt das für Aufträge aus dem Portal
+erst nach `iisreset`, weil der IIS die Anmeldung des App-Pool-Kontos
+zwischenspeichert (siehe
+[Fehlersuche](installation-windows.md#fehlersuche)).
+
+Die `web.config` des Portals verbietet das Einbetten in fremde Seiten
+(`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`,
+Schutz gegen Clickjacking) und setzt `X-Content-Type-Options: nosniff`.
 
 ### Kerberos (SPN)
 

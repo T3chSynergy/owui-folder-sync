@@ -30,9 +30,10 @@ Das Werkzeug liest Dateien von internen Fileservern und überträgt sie an Open
 WebUI. Dabei gilt:
 
 - **Keine Geheimnisse im Repository.** Passwörter, API-Schlüssel und
-  Verbindungsdaten gehören in die Dienstkonfiguration auf dem Server (z. B.
-  Umgebungsvariablen oder Windows Credential Manager), nie in Git. Jeder Pull
-  Request wird automatisch auf eingecheckte Geheimnisse geprüft.
+  Verbindungsdaten gehören auf den Server (der API-Key mit DPAPI verschlüsselt,
+  siehe [installation-windows.md](docs/installation-windows.md#schritt-5-api-key-speichern)),
+  nie in Git. Jeder Pull Request wird automatisch auf eingecheckte Geheimnisse
+  geprüft.
 - **Minimale Rechte.** Das SMB-Dienstkonto erhält nur Leserechte auf den
   freizugebenden Ordnern. Der Open-WebUI-API-Schlüssel gehört zu einem eigenen
   Konto, nicht zu einer Person.
@@ -40,6 +41,8 @@ WebUI. Dabei gilt:
   nur für die Bereiche freigegeben werden, die auch auf dem Quellordner
   berechtigt sind. Sammlungen sind nie öffentlich.
 - **Einweg-Synchronisation.** Das Werkzeug schreibt nie auf den Fileserver.
+- **Portal nur mit Windows-Anmeldung.** Es lässt sich nicht in fremde Seiten
+  einbetten (Schutz gegen Clickjacking, siehe [portal.md](docs/portal.md#installation)).
 - **Protokolle ohne Inhalte.** Logs enthalten Pfade und Status, aber keine
   Dateiinhalte und keine Zugangsdaten.
 

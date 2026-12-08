@@ -40,7 +40,7 @@ def default_config_path() -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="owui-folder-sync",
-        description="Fileserver-Ordner einmal täglich in Open-WebUI-Wissenssammlungen replizieren.",
+        description="Fileserver-Ordner zeitgesteuert in Open-WebUI-Wissenssammlungen replizieren.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
@@ -74,7 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
             which.add_argument(
                 "--queued",
                 action="store_true",
-                help="Offene Sofort-Replikationen aus dem Portal abarbeiten",
+                help="Aufträge aus dem Portal abarbeiten (Zeitpläne, Sofort-Replikation)",
             )
     run.add_argument(
         "--wait",

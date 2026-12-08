@@ -81,8 +81,13 @@ Vom Domänen-Admin, auf dem üblichen Weg:
   Testkonto, das nicht in den Admins ist.
 - **Lesegruppen in Open WebUI**: die Gruppen, die später die Sammlungen lesen
   dürfen. Sie heißen so wie im ADFS-Gruppen-Claim von Open WebUI.
+- optional **Schreibgruppen in Open WebUI**: Sie bekommen zusätzlich
+  Schreibrecht und sehen damit in Open WebUI, welche Dateien wie eingelesen
+  wurden.
 
-Neue Gruppenmitgliedschaften gelten erst nach der nächsten Anmeldung.
+Neue Gruppenmitgliedschaften gelten erst nach der nächsten Anmeldung. Für das
+Dienstkonto heißt das, sobald das Portal läuft: erst nach `iisreset` (siehe
+[Fehlersuche](#fehlersuche)).
 
 ## 2. Leserechte auf den Test-Ordnern
 
@@ -234,7 +239,7 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
    Sekunden alt sein.
 2. **Bereich anlegen:** Name (z. B. `Technik – {subfolder}`), Ordner
    `\\fs01\Test\Technik`, Modus „Unterordner“, Bearbeiter `FIRMA\Test-Pflege`,
-   Lesegruppe in Open WebUI. Optional einen Befehl danach, z. B.
+   Lesegruppe in Open WebUI, auf Wunsch eine Schreibgruppe. Optional einen Befehl danach, z. B.
    `echo %OWUI_SYNC_ENTRY% %OWUI_SYNC_STATUS%> C:\ProgramData\owui-folder-sync\logs\hook-test.txt`.
    Speichern, dann den Bereich erneut öffnen: „Konfiguration prüfen“ muss
    „gültig“ melden.
@@ -288,7 +293,7 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 | Browser fragt nach Kennwort | Name nicht in der Zone „Lokales Intranet“, oder die Site nutzt `useAppPoolCredentials` (Warnung des Skripts). |
 | HTTP 500.19 nur unter `/owui-sync` | Die Anwendung erbt aus der `web.config` der Site etwas, das sie nicht kennt (Modul, Handler, Umleitung): dort `inheritInChildApplications="false"` setzen. |
 | Admin-Menü fehlt | Konto nicht in `OWUI-Sync-Admins` oder seit der Aufnahme nicht neu angemeldet. Gruppenname in `appsettings.Production.json` prüfen. |
-| „… nicht erreichbar: … (Windows-Fehler N)“ | Die Meldung nennt den Grund von Windows: 5 = Zugriff verweigert (Leserechte für das Dienstkonto, Schritt 2), 53/67 = Server oder Freigabe nicht gefunden, 1326 = Anmeldung fehlgeschlagen. Test als Dienstkonto: `runas /netonly /user:FIRMA\svc-owui-sync "cmd /k dir \\fs01\Freigabe\Ordner"`. |
+| „… nicht erreichbar: … (Windows-Fehler N)“ | Die Meldung nennt den Grund von Windows: 5 = Zugriff verweigert (Leserechte für das Dienstkonto, Schritt 2), 53/67 = Server oder Freigabe nicht gefunden, 1326 = Anmeldung fehlgeschlagen. Test als Dienstkonto: `runas /netonly /user:FIRMA\svc-owui-sync "cmd /k dir \\fs01\Freigabe\Ordner"`. Klappt der Test, aber das Portal meldet weiter Fehler 5: Das Konto ist erst kürzlich in die Lesegruppe gekommen, `iisreset` ausführen. |
 | „API-Key fehlt“ oder „lässt sich nicht entschlüsseln“ | Schritt 5 wiederholen. „Nicht entschlüsseln“ heißt meist: unter einem anderen Konto gespeichert oder Kennwort zurückgesetzt. |
 | „API-Key ungültig oder Dienstkonto ohne Admin-Rolle“ | In Open WebUI mit einem Admin-Konto einen API-Key erzeugen (API-Keys müssen eingeschaltet sein), Schritt 5 wiederholen. |
 | „Open WebUI nicht erreichbar“ | `openwebui.url` in `config.yaml`, Firewall, Proxy und Zertifikat prüfen. |
