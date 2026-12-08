@@ -107,11 +107,6 @@ def read_grants(group_ids: Sequence[str], write_ids: Sequence[str] = ()) -> froz
     )
 
 
-def read_only(grants: frozenset[Grant]) -> frozenset[Grant]:
-    """Nur die Leserechte (für Modelle: Schreiben hieße, das Modell ändern zu dürfen)."""
-    return frozenset(g for g in grants if g.permission == READ)
-
-
 def _detail(response: httpx.Response) -> str:
     try:
         payload = response.json()

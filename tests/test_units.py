@@ -27,7 +27,7 @@ from owui_folder_sync.alerts import (
 from owui_folder_sync.config import Config, ConfigError, RuntimeSettings, SyncSettings, parse_config
 from owui_folder_sync.discovery import Target, Unreachable, discover, short_hash
 from owui_folder_sync.logs import JsonFormatter, setup_logging
-from owui_folder_sync.owui import Group, Knowledge, read_grants, read_only
+from owui_folder_sync.owui import Group, Knowledge, read_grants
 from owui_folder_sync.reconcile import (
     LEGACY_DESCRIPTION,
     apply_plan,
@@ -714,7 +714,6 @@ def test_write_groups_get_read_and_write(tmp_path: Path) -> None:
         "Gruppe 'W' lesen",
         "Gruppe 'W' schreiben",
     ]
-    assert read_only(action.grants) == read_grants(["g1", "w1"])
 
 
 def test_write_groups_must_be_unique(tmp_path: Path) -> None:

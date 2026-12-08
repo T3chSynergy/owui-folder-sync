@@ -6,7 +6,7 @@ import io
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
 from typing import TextIO
@@ -463,6 +463,8 @@ class Runner:
                 targets = [t for t in targets if t.source is selected]
 
             selected_sources = {id(e.source) for e in report.entries}
+            # Bericht und Exit-Code nur für die Auswahl; die Planung sieht weiter alles
+            report.discovery = _only_selected(discovery, selected_sources)
             for u in discovery.unreachable:
                 if id(u.source) in selected_sources and u.source.name.lower() not in failed_hooks:
                     self._alert(
@@ -736,6 +738,16 @@ class Runner:
 
 class _AbortError(Exception):
     pass
+
+
+def _only_selected(discovery: Discovery, selected: set[int]) -> Discovery:
+    """Nicht erreichbare Einträge und Hinweise nur der ausgewählten Einträge (ohne
+    Auswahl sind das alle)."""
+    return replace(
+        discovery,
+        unreachable=[u for u in discovery.unreachable if id(u.source) in selected],
+        unknown_adopt=[(src, sub) for src, sub in discovery.unknown_adopt if id(src) in selected],
+    )
 
 
 def _oikb_client(

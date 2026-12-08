@@ -533,8 +533,11 @@ def test_run_entry_selects_all_collections_of_area(env: Env, mock_url: str) -> N
     env.write("B/y.md")
     env.add_area(name="T – {subfolder}", path=str(env.share / "T"), mode="subfolders")
     env.add_area(name="B", path=str(env.share / "B"), mode="folder")
+    # ein anderer, gerade nicht erreichbarer Bereich stört den Lauf für T nicht
+    env.add_area(name="Weg", path=str(env.share / "fehlt"), mode="folder")
     code, out = _run(env.config, "run", "--entry", "t – {SUBFOLDER}")
     assert code == ExitCode.OK, out
+    assert "Weg" not in out
     assert sorted(_files(mock_url)) == ["T – Netz", "T – Server"]
 
 
