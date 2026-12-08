@@ -415,10 +415,40 @@ wiederholen.
 | Ereignis 2003, Ordner nicht erreichbar | Freigabe- oder NTFS-Recht für die Lesegruppe fehlt, Tippfehler im Pfad oder Fileserver nicht erreichbar. |
 | Ereignis 2002 mit Dateiname | Einzelne Datei nicht lesbar (Rechte, Sperre); Sammlung bleibt unverändert. |
 | `Set-OwuiApiKey.ps1`: Aufgabe fehlgeschlagen | Meldung in `logs\api-key-import.txt`; meist die beiden ersten Zeilen dieser Tabelle. |
-| „413 Request Entity Too Large“, Hinweis auf Proxy | Ein Reverse-Proxy vor Open WebUI begrenzt die Größe von Uploads. IIS: im Konfigurations-Editor `system.webServer/serverRuntime` (`maxRequestEntityAllowed`, `uploadReadAheadSize`, Letzteres vor allem bei Client-Zertifikaten) und `requestFiltering/requestLimits` (`maxAllowedContentLength`, Vorgabe etwa 28,6 MB); nginx: `client_max_body_size`. Grenze erhöhen oder `max_file_size` bzw. im Portal „Größte Datei“ senken. |
+| „413 Request Entity Too Large“, Hinweis auf Proxy | Der Webserver vor Open WebUI nimmt so große Uploads nicht an, siehe [Upload-Grenze am Proxy](#upload-grenze-am-proxy). |
 | „The read operation timed out“ | Open WebUI braucht länger als `openwebui.timeout` (Vorgabe 120 Sekunden), etwa bei großen Dateien. In `config.yaml` z. B. `timeout: 600` unter `openwebui` setzen. |
 | „502 Bad Gateway“ oder „504 Gateway Timeout“ | Der Proxy vor Open WebUI hat aufgegeben, oft wegen seines eigenen Zeitlimits. Den Abgleich wiederholt der Sync zweimal, Uploads oikb selbst. Bleibt der Fehler, Zeitlimit am Proxy erhöhen; der nächste Lauf holt das Fehlende nach. |
 | Umlaute in `letzter-*.txt` falsch | Datei als UTF-8 öffnen (z. B. `Get-Content -Encoding UTF8`). |
+
+### Upload-Grenze am Proxy
+
+Steht vor Open WebUI ein IIS (mit ARR oder URL Rewrite) oder ein anderer
+Reverse-Proxy, begrenzt er die Größe einer Anfrage. Ein IIS nimmt ohne eigene
+Einstellung höchstens **30.000.000 Byte (etwa 28,6 MB)** an. Größere Dateien
+scheitern mit „413 Request Entity Too Large“ und dem IIS-Text „The page was not
+displayed because the request entity is too large“, bei jedem Lauf erneut.
+
+Werte auf dem IIS lesen (Admin-PowerShell, `SITE` = Website mit der Bindung
+auf 443). Ein leerer Abschnitt bedeutet: Vorgabe.
+
+```powershell
+$appcmd = "$env:windir\system32\inetsrv\appcmd.exe"
+& $appcmd list config "SITE" -section:system.webServer/security/requestFiltering | Select-String requestLimits
+& $appcmd list config "SITE" -section:system.webServer/serverRuntime
+& $appcmd list config "SITE" -section:system.webServer/security/access
+```
+
+Zwei Wege:
+
+- **Sync anpassen (ohne Eingriff am Proxy):** `max_file_size` knapp unter die
+  Grenze setzen, beim IIS-Standard `max_file_size: 28mb` unter `defaults` oder
+  je Bereich im Portal „Größte Datei“. Größere Dateien werden übersprungen, die
+  Sammlung läuft ohne Fehler durch. Die Dateien fehlen dann in der Sammlung.
+- **Grenze am Proxy erhöhen** (mit den Betreibern abstimmen, größere Uploads
+  belasten den Server): `requestLimits.maxAllowedContentLength`, bei
+  `sslFlags` mit Client-Zertifikaten zusätzlich `serverRuntime/uploadReadAheadSize`;
+  nginx: `client_max_body_size`. Für große Dateien auch `openwebui.timeout`
+  erhöhen (z. B. 600).
 
 Von Hand unter dem gMSA starten: `Start-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Probelauf`
 und danach `logs\letzter-plan.txt` lesen. Der direkte Aufruf von

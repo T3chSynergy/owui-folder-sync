@@ -28,6 +28,8 @@ defaults:
   # Ordner werden gar nicht erst eingelesen, im Modus "subfolders" auch keine Sammlung.
   # ignore: ["_Archiv", "Entwurf*", "*.tmp", "*_flat/"]
   # Größenlimit je Datei; Vorgabe ohne Angabe ist 1gb (praktisch keine Grenze).
+  # Steht vor Open WebUI ein IIS mit Standardeinstellung, nimmt er nur Uploads
+  # bis etwa 28,6 MB an: dann 28mb (docs/installation-windows.md, Fehlersuche).
   max_file_size: 1gb
   max_delete_ratio: 0.3       # mehr als 30 % Löschungen → Sammlung nicht anfassen
   delete_guard_min_files: 5   # … sofern mindestens 5 Dateien gelöscht würden

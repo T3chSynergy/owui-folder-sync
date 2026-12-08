@@ -204,7 +204,10 @@ Regeln:
 - `max_file_size` begrenzt die Größe je Datei (`512kb`, `200mb`, `1gb` oder
   Bytes). Die Vorgabe ist **1 GB** und greift damit praktisch nicht; das Limit
   ist vorbereitet, falls es später gebraucht wird. Zu große Dateien werden
-  übersprungen und als Warnung gemeldet.
+  übersprungen und als Warnung gemeldet. Steht vor Open WebUI ein IIS mit
+  Standardeinstellung, nimmt er nur Uploads bis etwa 28,6 MB an; dann
+  `max_file_size: 28mb` setzen (siehe Fehlersuche in
+  [installation-windows.md](installation-windows.md#upload-grenze-am-proxy)).
 - Den Filter wendet owui-folder-sync auf die von oikb eingelesene Dateiliste an,
   bevor oikb den Unterschied zur Sammlung berechnet. Eine Datei, die aus dem
   Filter fällt (z. B. weil `include` enger wird), wird deshalb aus der Sammlung
