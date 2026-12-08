@@ -88,13 +88,20 @@ für wenige zentrale Einträge, die bewusst nur per Datei geändert werden solle
   diesem Vorbild an, mit der Sammlung als Wissen und denselben Lesegruppen; die
   Bereichsseite verlinkt es („Modell“). Danach pflegt der Sync nur Wissen und
   Rechte. Details in [architecture.md](architecture.md#ein-modell-je-sammlung-model_template).
-- **Ordner oder Modus ändern** (nur Admins): Die Sammlungen gehören dann zu
-  anderen Ordnern. Beim nächsten Lauf entstehen neue Sammlungen (alles wird neu
+- **Ordner ändern** (nur Admins), z. B. beim Umzug auf einen anderen
+  Fileserver: Die Sammlungen ziehen mit um. Im Modus „Unterordner“ behält jeder
+  Unterordner die Sammlung des gleichnamigen bisherigen Unterordners. Hochgeladen
+  wird nur, was sich unterscheidet; was am neuen Ort fehlt, wird aus der Sammlung
+  gelöscht (Löschschutz). Den Namen des Bereichs nicht im selben Schritt ändern,
+  sonst entstehen neue Sammlungen. Das Portal weist vor dem Speichern darauf hin
+  und speichert erst nach Bestätigung.
+- **Modus ändern** (nur Admins): Die Sammlungen gehören dann zu anderen
+  Ordnern. Beim nächsten Lauf entstehen neue Sammlungen (alles wird neu
   hochgeladen und indexiert), die bisherigen werden verwaist. Das Portal zeigt
-  das vor dem Speichern an und speichert erst nach Bestätigung. Modus und Name
-  (mit oder ohne `{subfolder}`) in einem Schritt ändern. Beim Moduswechsel
-  werden „Vorhandene Sammlung übernehmen“ und, beim Wechsel auf
-  „Einzelordner“, die ausgenommenen Unterordner geleert.
+  das vor dem Speichern an. Modus und Name (mit oder ohne `{subfolder}`) in
+  einem Schritt ändern. Beim Moduswechsel werden „Vorhandene Sammlung
+  übernehmen“ und, beim Wechsel auf „Einzelordner“, die ausgenommenen
+  Unterordner geleert.
 - **Löschen**: Der Bereich verschwindet aus dem Portal, seine Sammlungen
   bleiben in Open WebUI und werden beim nächsten Lauf als verwaist markiert.
 - **Verwaiste Sammlungen** (`/admin/verwaist`, Menü „Verwaist“): Liste aller

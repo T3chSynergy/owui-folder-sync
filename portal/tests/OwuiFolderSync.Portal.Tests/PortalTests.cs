@@ -343,6 +343,27 @@ public sealed class PortalTests : IDisposable
     }
 
     [Fact]
+    public async Task Changing_path_says_collections_move_along()
+    {
+        var path = Path.Combine(_factory.Dir, "share", "Vertrieb");
+        await Forms.PostAsync(Admin(), "/admin/bereich", "/admin/bereich", AreaForm(path, ("Form.Adopt", "")));
+        var a = Assert.Single(Store.ListAreas());
+        var moved = Path.Combine(_factory.Dir, "share", "Neu");
+        Directory.CreateDirectory(moved);
+
+        var res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}",
+            AreaForm(moved, ("Form.Adopt", "")));
+        var html = await res.Content.ReadAsStringAsync();
+        Assert.Contains("bitte bestätigen", html);
+        Assert.Contains("zieht mit um", html);
+        Assert.DoesNotContain("neue Wissenssammlung", html);
+
+        res = await Forms.PostAsync(Admin(), $"/admin/bereich/{a.Id}", $"/admin/bereich/{a.Id}",
+            AreaForm(moved, ("Form.Adopt", ""), ("Form.Name", "Vertrieb neu")));
+        Assert.Contains("Name ändert sich gleichzeitig", await res.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Changing_mode_asks_for_confirmation()
     {
         var path = Path.Combine(_factory.Dir, "share", "Vertrieb");

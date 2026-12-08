@@ -31,6 +31,7 @@ from owui_folder_sync.config import (
     load_config,
     merge_sources,
     parse_config,
+    source_key,
 )
 from owui_folder_sync.exitcodes import ExitCode
 from owui_folder_sync.jobqueue import process_queue
@@ -539,6 +540,25 @@ def test_run_entry_selects_all_collections_of_area(env: Env, mock_url: str) -> N
     assert code == ExitCode.OK, out
     assert "Weg" not in out
     assert sorted(_files(mock_url)) == ["T – Netz", "T – Server"]
+
+
+def test_changed_path_keeps_collections(env: Env, mock_url: str) -> None:
+    env.write("alt/T/Netz/a.md")
+    env.add_area(name="T – {subfolder}", path=str(env.share / "alt" / "T"), mode="subfolders")
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    # Umzug auf einen anderen Ordner (z. B. neuer Fileserver), Inhalt gleich
+    (env.share / "neu").mkdir()
+    (env.share / "alt" / "T").rename(env.share / "neu" / "T")
+    env.update_area(1, path=str(env.share / "neu" / "T"))
+    code, out = _run(env.config, "run")
+    assert code == ExitCode.OK, out
+    assert "T – Netz [Ordner umgezogen]" in out
+    assert "+0 ~0 -0" in out
+    assert _files(mock_url) == {"T – Netz": ["a.md"]}
+    with env.conn() as conn:
+        rows = conn.execute("SELECT path_key FROM collections").fetchall()
+    assert [r[0] for r in rows] == [source_key(str(env.share / "neu" / "T" / "Netz"))]
 
 
 def test_missing_database(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

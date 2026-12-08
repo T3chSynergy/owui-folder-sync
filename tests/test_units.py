@@ -25,7 +25,7 @@ from owui_folder_sync.alerts import (
     Severity,
 )
 from owui_folder_sync.config import Config, ConfigError, RuntimeSettings, SyncSettings, parse_config
-from owui_folder_sync.discovery import Target, Unreachable, discover, short_hash
+from owui_folder_sync.discovery import Target, Unreachable, discover, root_problem, short_hash
 from owui_folder_sync.logs import JsonFormatter, setup_logging
 from owui_folder_sync.owui import Group, Knowledge, read_grants
 from owui_folder_sync.reconcile import (
@@ -125,7 +125,21 @@ def test_discover_unreachable_root(tmp_path: Path) -> None:
     )
     result = discover(config)
     assert result.targets == []
-    assert "nicht gefunden" in result.unreachable[0].reason
+    reason = result.unreachable[0].reason
+    assert "nicht erreichbar" in reason and "nicht gefunden" in reason
+
+
+def test_root_problem_names_the_cause(tmp_path: Path) -> None:
+    file = tmp_path / "datei.txt"
+    file.write_text("x", encoding="utf-8")
+    assert root_problem(tmp_path) is None
+    assert "kein Ordner" in (root_problem(file) or "")
+    denied = OSError(13, "Permission denied")
+    denied.winerror = 5  # type: ignore[attr-defined]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "stat", lambda *_a, **_k: (_ for _ in ()).throw(denied))
+        problem = root_problem(tmp_path) or ""
+    assert "Windows-Fehler 5" in problem and "Leserechte" in problem
 
 
 def test_short_hash_is_stable() -> None:
@@ -730,3 +744,70 @@ def test_write_groups_must_be_unique(tmp_path: Path) -> None:
                 }
             ],
         )
+
+
+def _plan(config: Config, state: State, targets: list[Target], knowledge: list[Knowledge]) -> Any:
+    return build_plan(
+        config,
+        state,
+        targets=targets,
+        all_targets=targets,
+        unreachable=[],
+        groups=[Group("g", "G", 1)],
+        knowledge=knowledge,
+        handle_orphans=True,
+    )
+
+
+def test_moved_folder_keeps_collection(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path, [{"name": "A", "path": r"\\neu\share\A", "mode": "folder", "read_groups": ["G"]}]
+    )
+    a = _target(config)
+    old = r"\\alt\share\a"
+    state = State({old: Entry("k1", r"\\alt\share\A", "A", model_id="m1")})
+    knowledge = [Knowledge("k1", "A", "", read_grants(["g"]))]
+    plan = _plan(config, state, [a], knowledge)
+    (action,) = plan.collections
+    assert action.kb is not None and action.kb.id == "k1"
+    assert not action.create and action.moved_from == r"\\alt\share\A"
+    assert plan.orphans == []
+    apply_plan(plan, FakeClient(), state, "2026-12-08")  # type: ignore[arg-type]
+    assert list(state.entries) == [a.key]
+    assert state.entries[a.key].kb_id == "k1" and state.entries[a.key].model_id == "m1"
+
+
+def test_moved_subfolders_keep_collections_by_name(tmp_path: Path) -> None:
+    config = make_config(
+        tmp_path,
+        [
+            {
+                "name": "T – {subfolder}",
+                "path": "/neu/T",
+                "mode": "subfolders",
+                "read_groups": ["G"],
+            },
+            {"name": "B", "path": "/neu/B", "mode": "folder", "read_groups": ["G"]},
+        ],
+    )
+    src = config.sources[0]
+    netz = Target(src, "/neu/T/Netz", "T – Netz", config.settings_for(src))
+    neu = Target(src, "/neu/T/Neu", "T – Neu", config.settings_for(src))
+    b = _target(config, 1)
+    state = State(
+        {
+            r"\alt\t\netz": Entry("k1", "/alt/T/Netz", "T – {subfolder}"),
+            r"\alt\t\server": Entry("k2", "/alt/T/Server", "T – {subfolder}"),
+            # anderer Eintrag mit gleichem Ordnernamen: bleibt unberührt
+            r"\alt\x\neu": Entry("k3", "/alt/X/Neu", "X – {subfolder}"),
+            # Einzelordner: Ordnername geändert, aber eindeutig derselbe Eintrag
+            r"\alt\vertrieb": Entry("k4", "/alt/Vertrieb", "B"),
+        }
+    )
+    knowledge = [Knowledge(k, k, "", read_grants(["g"])) for k in ("k1", "k2", "k3", "k4")]
+    plan = _plan(config, state, [netz, neu, b], knowledge)
+    by_name = {a.target.name: a for a in plan.collections}
+    assert by_name["T – Netz"].kb_id == "k1" and by_name["T – Netz"].moved_from
+    assert by_name["T – Neu"].create
+    assert by_name["B"].kb_id == "k4"
+    assert sorted(o.kb.id for o in plan.orphans) == ["k2", "k3"]

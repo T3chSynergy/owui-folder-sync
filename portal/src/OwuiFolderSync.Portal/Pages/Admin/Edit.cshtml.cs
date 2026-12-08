@@ -157,8 +157,8 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
     }
 
     /// <summary>
-    /// Ordner oder Modus geändert: Die Sammlungen gehören zu anderen Ordnern, es entstehen
-    /// neue und die bisherigen werden verwaist. Vor dem Speichern darauf hinweisen.
+    /// Ordner oder Modus geändert: Bei neuem Ordner ziehen die Sammlungen mit um, bei neuem
+    /// Modus entstehen neue und die bisherigen werden verwaist. Vor dem Speichern darauf hinweisen.
     /// </summary>
     private static string? MovesCollections(Area old, Area changed)
     {
@@ -169,18 +169,26 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         {
             return null;
         }
-        var what = (modeChanged, pathChanged) switch
+        if (!modeChanged)
         {
-            (true, true) => "Ordner und Modus ändern sich",
-            (true, false) => old.IsSubfolders
+            var nameNote = old.Name.Equals(changed.Name, StringComparison.OrdinalIgnoreCase)
+                ? ""
+                : " Achtung: Der Name ändert sich gleichzeitig. Dann entstehen neue Sammlungen; besser erst den Ordner speichern und replizieren, danach den Namen ändern.";
+            var moved = changed.IsSubfolders
+                ? "Die Sammlungen ziehen mit um: Jeder Unterordner behält die Sammlung des gleichnamigen bisherigen Unterordners. Neue Unterordner bekommen eine neue Sammlung, fehlende gelten als verwaist."
+                : "Die Sammlung zieht mit um und bleibt erhalten.";
+            return $"Der Ordner ändert sich. {moved} Hochgeladen wird nur, was sich unterscheidet; Dateien, die am neuen Ort fehlen, "
+                + "werden aus der Sammlung gelöscht (bei vielen greift der Löschschutz). Vorher am besten die Vorschau ansehen." + nameNote;
+        }
+        var what = pathChanged
+            ? "Ordner und Modus ändern sich"
+            : old.IsSubfolders
                 ? "Der Modus wechselt von „Unterordner“ zu „Einzelordner“"
-                : "Der Modus wechselt von „Einzelordner“ zu „Unterordner“",
-            _ => "Der Ordner ändert sich",
-        };
+                : "Der Modus wechselt von „Einzelordner“ zu „Unterordner“";
         var result = changed.IsSubfolders
             ? "Beim nächsten Lauf entsteht je Unterordner eine neue Wissenssammlung"
             : "Beim nächsten Lauf entsteht eine neue Wissenssammlung mit allen Dateien (auch aus den Unterordnern)";
-        var dropped = old.Mode != changed.Mode
+        var dropped = modeChanged
             ? " „Vorhandene Sammlung übernehmen“" + (changed.IsSubfolders ? "" : " und die ausgenommenen Unterordner")
                 + " gehören zum bisherigen Modus und werden geleert."
             : "";

@@ -259,6 +259,14 @@ Jeder Quellordner hat einen stabilen Schlüssel: den normalisierten UNC-Pfad
   Version übernimmt die Zuordnung daraus in `state.json` und entfernt den Text.
 - Name und Beschreibung werden wie die Rechte deklarativ gesetzt: Ändert sich
   `name` in der Konfiguration, wird die Sammlung umbenannt, nicht neu angelegt.
+- **Ordner umgezogen** (`path` eines Eintrags geändert, z. B. neuer Fileserver
+  oder anderer Servername): Hat ein Ordner noch keine Sammlung, sucht das Tool
+  eine Zuordnung **desselben Eintrags** (gleicher `name`), deren Ordner nicht
+  mehr konfiguriert ist. Im Modus `folder` ist das die eine Sammlung des
+  Eintrags, im Modus `subfolders` die des gleichnamigen Unterordners. Ist die
+  Wahl eindeutig, zieht die Sammlung mit um (`plan` zeigt `[Ordner umgezogen]`),
+  übertragen wird nur der Unterschied. Ändern sich `path` und `name` zugleich,
+  entstehen neue Sammlungen.
 
 ### Ein Modell je Sammlung (`model_template`)
 
@@ -423,10 +431,12 @@ aus `config.yaml` entfernt, wird die zugehörige Sammlung **nicht gelöscht**:
   WebUI und der Eintrag in `state.json` und `portal.db` verschwinden. Der Befehl
   hält dieselbe Sperre wie ein Lauf. Von Hand in Open WebUI zu löschen geht
   auch; der nächste Gesamtlauf räumt dann den Eintrag in `state.json` auf.
-- Ändert ein Admin **Ordner oder Modus** eines Eintrags bzw. Bereichs, gehören
-  die Sammlungen zu anderen Ordnern: Es entstehen neue (alles wird neu
-  hochgeladen) und die bisherigen werden verwaist. Das Portal weist vor dem
-  Speichern darauf hin.
+- Ändert ein Admin den **Modus** eines Eintrags bzw. Bereichs, gehören die
+  Sammlungen zu anderen Ordnern: Es entstehen neue (alles wird neu hochgeladen)
+  und die bisherigen werden verwaist. Das Portal weist vor dem Speichern darauf
+  hin. Ein geänderter **Ordner** dagegen behält die Sammlungen (siehe
+  [Identität einer Sammlung](#identität-einer-sammlung)); verwaist werden nur
+  Unterordner, die es am neuen Ort nicht gibt.
 
 Ein umbenannter Unterordner erscheint damit als neue Sammlung (wird neu
 indexiert), die alte bleibt als „verwaist“ bestehen. Taucht der Ordner wieder

@@ -17,7 +17,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from owui_folder_sync.config import Config, is_same_or_inside
+from owui_folder_sync.config import Config, Mode, is_same_or_inside, source_key
 from owui_folder_sync.discovery import Target, Unreachable
 from owui_folder_sync.owui import Grant, Group, Knowledge, OpenWebUI, OpenWebUIError, read_grants
 from owui_folder_sync.state import Entry, State
@@ -140,6 +140,8 @@ class CollectionAction:
     create: bool = False
     adopt: bool = False
     """Vorhandene, bisher nicht zugeordnete Sammlung wird übernommen (``adopt``)."""
+    moved_from: str | None = None
+    """Bisheriger Ordner der Sammlung, wenn der Pfad des Eintrags geändert wurde."""
     update_meta: bool = False
     reappeared: bool = False
     grants: frozenset[Grant] | None = None
@@ -299,6 +301,56 @@ def _mark_name_taken(
             )
 
 
+def _last_segment(key: str) -> str:
+    return key.rstrip("\\").rsplit("\\", 1)[-1]
+
+
+def _moved_from(
+    target: Target, state: State, taken: set[str], kb_by_id: dict[str, Knowledge]
+) -> str | None:
+    """Bisheriger Schlüssel der Sammlung, wenn der Ordner des Eintrags umgezogen ist.
+
+    Wird der Pfad eines Eintrags geändert (z. B. Umzug auf einen anderen Fileserver),
+    behält jede Sammlung ihre Zuordnung: im Modus ``folder`` die eine Sammlung des
+    Eintrags, im Modus ``subfolders`` die Sammlung mit demselben Unterordnernamen.
+    Infrage kommen nur Zuordnungen desselben Eintrags (gleicher Name), deren Ordner
+    kein aktueller Quellordner mehr ist. Ist die Wahl nicht eindeutig, entsteht wie
+    bisher eine neue Sammlung.
+    """
+    src = target.source
+    candidates = [
+        key
+        for key, e in state.entries.items()
+        if e.source.lower() == src.name.lower()
+        and key not in taken
+        and not key.startswith("legacy:")
+        and e.kb_id in kb_by_id
+    ]
+    if src.mode is Mode.SUBFOLDERS:
+        wanted = _last_segment(target.key)
+        candidates = [k for k in candidates if _last_segment(source_key(k)) == wanted]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _move_or_create(
+    action: CollectionAction,
+    state: State,
+    taken: set[str],
+    kb_by_id: dict[str, Knowledge],
+    claimed: set[str],
+) -> None:
+    """Sammlung eines umgezogenen Ordners weiterverwenden, sonst neu anlegen."""
+    old = _moved_from(action.target, state, taken, kb_by_id)
+    if old is None:
+        action.create = True
+        return
+    claimed.add(old)
+    entry = state.entries[old]
+    action.kb = kb_by_id[entry.kb_id]
+    action.moved_from = entry.path
+    action.reappeared = entry.orphaned_since is not None
+
+
 def build_plan(  # noqa: PLR0913
     config: Config,
     state: State,
@@ -329,6 +381,8 @@ def build_plan(  # noqa: PLR0913
     owned = {e.kb_id: k for k, e in state.entries.items()}
 
     actions: list[CollectionAction] = []
+    desired_keys = {t.key for t in all_targets}
+    claimed: set[str] = set()
     for target in targets:
         action = CollectionAction(target)
         actions.append(action)
@@ -360,7 +414,7 @@ def build_plan(  # noqa: PLR0913
             if action.error:
                 continue
         else:
-            action.create = True
+            _move_or_create(action, state, desired_keys | claimed, kb_by_id, claimed)
 
         action.grants = _desired_grants(target, resolution)
         if action.kb is not None:
@@ -393,7 +447,6 @@ def build_plan(  # noqa: PLR0913
         seen[t.name.lower()] = seen.get(t.name.lower(), 0) + 1
     duplicates = sorted(t.name for t in all_targets if seen[t.name.lower()] > 1)
 
-    desired_keys = {t.key for t in all_targets}
     stale = (
         sorted(
             k for k, e in state.entries.items() if e.kb_id not in kb_by_id and k not in desired_keys
@@ -432,17 +485,7 @@ def _apply_collection(
         else:
             if action.update_meta:
                 client.update_knowledge(action.kb.id, target.name, describe(target))
-                if action.adopt:
-                    log.info(
-                        "Vorhandene Sammlung %s übernommen (bisher %r)",
-                        action.kb.id,
-                        action.kb.name,
-                        extra=extra,
-                    )
-                elif action.reappeared:
-                    log.info("Quellordner ist wieder da, nicht mehr verwaist", extra=extra)
-                else:
-                    log.info("Name/Beschreibung angeglichen", extra=extra)
+            _log_reuse(action, action.kb, extra)
             action.grants_change = action.kb.grants != grants
             if action.grants_change:
                 client.set_access(action.kb.id, grants)
@@ -454,17 +497,31 @@ def _apply_collection(
     except OpenWebUIError as exc:
         action.error = str(exc)
         return
-    # Eine übernommene Sammlung, die bisher als verwaist unter anderem Schlüssel stand
+    # Eine übernommene oder umgezogene Sammlung, die bisher unter anderem Schlüssel stand
+    previous = state.entries.get(target.key)
     for key, entry in list(state.entries.items()):
         if entry.kb_id == action.kb.id and key != target.key:
+            previous = previous or entry
             del state.entries[key]
-    previous = state.entries.get(target.key)
     state.entries[target.key] = Entry(
         action.kb.id,
         target.path,
         target.source.name,
         model_id=previous.model_id if previous else None,
     )
+
+
+def _log_reuse(action: CollectionAction, kb: Knowledge, extra: dict[str, str]) -> None:
+    if action.moved_from:
+        log.info("Ordner umgezogen (bisher %s), Sammlung bleibt", action.moved_from, extra=extra)
+    if not action.update_meta:
+        return
+    if action.adopt:
+        log.info("Vorhandene Sammlung %s übernommen (bisher %r)", kb.id, kb.name, extra=extra)
+    elif action.reappeared:
+        log.info("Quellordner ist wieder da, nicht mehr verwaist", extra=extra)
+    else:
+        log.info("Name/Beschreibung angeglichen", extra=extra)
 
 
 def apply_plan(plan: ReconcilePlan, client: OpenWebUI, state: State, today: str) -> None:

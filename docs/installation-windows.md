@@ -412,7 +412,7 @@ wiederholen.
 | Aufgabe: `0x8007052E` oder startet nicht | Server darf das Kennwort des gMSA nicht abrufen: `New-OwuiGmsa.ps1 -ComputerName …`, dann `Test-ADServiceAccount gmsa-owuisync`. |
 | Exit-Code 3, „API-Key-Datei nicht lesbar“ | `Set-OwuiApiKey.ps1` noch nicht ausgeführt oder `api_key_file` zeigt woanders hin. |
 | Exit-Code 3, „DPAPI-Entschlüsselung fehlgeschlagen“ | Key wurde für ein anderes Konto gespeichert (z. B. als Admin mit `store-api-key`) oder das Profil des gMSA fehlt: `Set-OwuiApiKey.ps1` erneut ausführen. |
-| Ereignis 2003, Ordner nicht erreichbar | Freigabe- oder NTFS-Recht für die Lesegruppe fehlt, Tippfehler im Pfad oder Fileserver nicht erreichbar. |
+| Ereignis 2003, Ordner nicht erreichbar | Die Meldung nennt den Windows-Fehler: 5 = Freigabe- oder NTFS-Recht für die Lesegruppe fehlt, 2/3 = Tippfehler im Pfad, 53/67 = Server oder Freigabe nicht gefunden, 1326 = Anmeldung fehlgeschlagen. |
 | Ereignis 2002 mit Dateiname | Einzelne Datei nicht lesbar (Rechte, Sperre); Sammlung bleibt unverändert. |
 | `Set-OwuiApiKey.ps1`: Aufgabe fehlgeschlagen | Meldung in `logs\api-key-import.txt`; meist die beiden ersten Zeilen dieser Tabelle. |
 | „413 Request Entity Too Large“, Hinweis auf Proxy | Der Webserver vor Open WebUI nimmt so große Uploads nicht an, siehe [Upload-Grenze am Proxy](#upload-grenze-am-proxy). |

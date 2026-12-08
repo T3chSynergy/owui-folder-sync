@@ -288,7 +288,7 @@ Erbt die Anwendung aus der `web.config` der Site Einstellungen, die stören
 | Browser fragt nach Kennwort | Name nicht in der Zone „Lokales Intranet“, oder die Site nutzt `useAppPoolCredentials` (Warnung des Skripts). |
 | HTTP 500.19 nur unter `/owui-sync` | Die Anwendung erbt aus der `web.config` der Site etwas, das sie nicht kennt (Modul, Handler, Umleitung): dort `inheritInChildApplications="false"` setzen. |
 | Admin-Menü fehlt | Konto nicht in `OWUI-Sync-Admins` oder seit der Aufnahme nicht neu angemeldet. Gruppenname in `appsettings.Production.json` prüfen. |
-| „Ordner nicht gefunden oder nicht erreichbar“ | Dienstkonto hat keine Leserechte auf Freigabe oder Ordner (Schritt 2). |
+| „… nicht erreichbar: … (Windows-Fehler N)“ | Die Meldung nennt den Grund von Windows: 5 = Zugriff verweigert (Leserechte für das Dienstkonto, Schritt 2), 53/67 = Server oder Freigabe nicht gefunden, 1326 = Anmeldung fehlgeschlagen. Test als Dienstkonto: `runas /netonly /user:FIRMA\svc-owui-sync "cmd /k dir \\fs01\Freigabe\Ordner"`. |
 | „API-Key fehlt“ oder „lässt sich nicht entschlüsseln“ | Schritt 5 wiederholen. „Nicht entschlüsseln“ heißt meist: unter einem anderen Konto gespeichert oder Kennwort zurückgesetzt. |
 | „API-Key ungültig oder Dienstkonto ohne Admin-Rolle“ | In Open WebUI mit einem Admin-Konto einen API-Key erzeugen (API-Keys müssen eingeschaltet sein), Schritt 5 wiederholen. |
 | „Open WebUI nicht erreichbar“ | `openwebui.url` in `config.yaml`, Firewall, Proxy und Zertifikat prüfen. |
