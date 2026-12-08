@@ -7,8 +7,7 @@ mit Self-Service-Portal für die Fachbereiche.
 > **Status:** Sync und Portal sind fertig und gegen eine echte Open WebUI in
 > Docker sowie in einer Probe-Installation auf Windows getestet. Auf einem
 > Test-Server läuft der Betrieb mit Portal und normalem Dienstkonto
-> ([docs/test-ohne-gmsa.md](docs/test-ohne-gmsa.md)). Die Abnahme mit gMSA
-> ([docs/installation-windows.md](docs/installation-windows.md)) steht noch aus.
+> ([docs/test-ohne-gmsa.md](docs/test-ohne-gmsa.md)).
 
 ## Worum geht es?
 
