@@ -415,6 +415,9 @@ wiederholen.
 | Ereignis 2003, Ordner nicht erreichbar | Freigabe- oder NTFS-Recht für die Lesegruppe fehlt, Tippfehler im Pfad oder Fileserver nicht erreichbar. |
 | Ereignis 2002 mit Dateiname | Einzelne Datei nicht lesbar (Rechte, Sperre); Sammlung bleibt unverändert. |
 | `Set-OwuiApiKey.ps1`: Aufgabe fehlgeschlagen | Meldung in `logs\api-key-import.txt`; meist die beiden ersten Zeilen dieser Tabelle. |
+| „413 Request Entity Too Large“, Hinweis auf Proxy | Ein Reverse-Proxy vor Open WebUI begrenzt die Größe von Uploads. IIS: im Konfigurations-Editor `system.webServer/serverRuntime` (`maxRequestEntityAllowed`, `uploadReadAheadSize`, Letzteres vor allem bei Client-Zertifikaten) und `requestFiltering/requestLimits` (`maxAllowedContentLength`, Vorgabe etwa 28,6 MB); nginx: `client_max_body_size`. Grenze erhöhen oder `max_file_size` bzw. im Portal „Größte Datei“ senken. |
+| „The read operation timed out“ | Open WebUI braucht länger als `openwebui.timeout` (Vorgabe 120 Sekunden), etwa bei großen Dateien. In `config.yaml` z. B. `timeout: 600` unter `openwebui` setzen. |
+| „502 Bad Gateway“ oder „504 Gateway Timeout“ | Der Proxy vor Open WebUI hat aufgegeben, oft wegen seines eigenen Zeitlimits. Den Abgleich wiederholt der Sync zweimal, Uploads oikb selbst. Bleibt der Fehler, Zeitlimit am Proxy erhöhen; der nächste Lauf holt das Fehlende nach. |
 | Umlaute in `letzter-*.txt` falsch | Datei als UTF-8 öffnen (z. B. `Get-Content -Encoding UTF8`). |
 
 Von Hand unter dem gMSA starten: `Start-ScheduledTask -TaskPath '\owui-folder-sync\' -TaskName Probelauf`

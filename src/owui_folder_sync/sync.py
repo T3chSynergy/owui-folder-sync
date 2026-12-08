@@ -7,18 +7,23 @@ vom selben Stand ausgehen.
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import httpx
 from oikb.client import OikbClient
 from oikb.connectors import BaseConnector, ManifestEntry
 from oikb.connectors.filesystem import FilesystemConnector
 
 from owui_folder_sync.config import SyncSettings
+
+log = logging.getLogger(__name__)
 
 OIKB_CONFIG_ENV = "OIKB_CONFIG_DIR"
 
@@ -144,6 +149,59 @@ class Preview:
     def removed(self) -> int:
         """Dateien, deren Inhalt aus der Sammlung verschwindet."""
         return self.deleted - self.moved
+
+
+# Abgleich (sync/diff): bei diesen Antworten des Proxys kurz warten und erneut fragen,
+# bevor die Sammlung als gescheitert gilt. Uploads wiederholt oikb selbst.
+DIFF_RETRY_STATUS = frozenset({502, 503, 504})
+DIFF_RETRY_DELAYS: tuple[float, ...] = (5.0, 15.0)
+
+
+class RetryingOikbClient(OikbClient):  # type: ignore[misc]  # oikb ohne Typinformationen
+    """OikbClient, der den Abgleich bei 502/503/504 zweimal wiederholt."""
+
+    def sync_diff(self, kb_id: str, manifest: list[dict[str, Any]]) -> dict[str, Any]:
+        for delay in (*DIFF_RETRY_DELAYS, None):
+            try:
+                diff: dict[str, Any] = super().sync_diff(kb_id, manifest)
+                return diff
+            except httpx.HTTPStatusError as exc:
+                if delay is None or exc.response.status_code not in DIFF_RETRY_STATUS:
+                    raise
+                log.warning(
+                    "Abgleich mit Open WebUI: HTTP %d, neuer Versuch in %.0f s",
+                    exc.response.status_code,
+                    delay,
+                )
+                time.sleep(delay)
+        raise AssertionError("unerreichbar")  # pragma: no cover
+
+
+_HINTS = (
+    (
+        ("413", "request entity too large"),
+        "Hinweis: Der Proxy vor Open WebUI lässt so große Dateien nicht durch. Grenze am "
+        "Proxy erhöhen (IIS: maxRequestEntityAllowed, uploadReadAheadSize und "
+        "maxAllowedContentLength; nginx: client_max_body_size) oder max_file_size bzw. "
+        "„Größte Datei“ senken.",
+    ),
+    (
+        ("timed out",),
+        "Hinweis: Open WebUI hat nicht rechtzeitig geantwortet. openwebui.timeout in "
+        "config.yaml erhöhen (Vorgabe 120 Sekunden, z. B. 600).",
+    ),
+    (
+        ("502 ", "503 ", "504 ", "bad gateway", "gateway timeout"),
+        "Hinweis: Der Proxy vor Open WebUI hat einen Fehler gemeldet, oft ein Zeitlimit am "
+        "Proxy. Der nächste Lauf holt das Fehlende nach.",
+    ),
+)
+
+
+def error_hints(messages: list[str]) -> list[str]:
+    """Verständliche Hinweise zu bekannten Fehlerbildern (jeder höchstens einmal)."""
+    text = " ".join(messages).lower()
+    return [hint for keys, hint in _HINTS if any(k in text for k in keys)]
 
 
 def preview(client: OikbClient, kb_id: str | None, manifest: list[ManifestEntry]) -> Preview:

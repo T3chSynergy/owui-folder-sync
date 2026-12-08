@@ -10,6 +10,9 @@ openwebui:
   # Lesegruppen, die es in Open WebUI noch nicht gibt, mit exakt diesem Namen
   # anlegen. OIDC-Anmeldungen ordnen die Benutzer dann automatisch zu.
   create_missing_groups: true
+  # Wartezeit je Anfrage an Open WebUI in Sekunden (Vorgabe 120). Bei großen
+  # Dateien oder Sammlungen mit Tausenden Dateien erhöhen, z. B. auf 600.
+  # timeout: 600
 
 # optional: Bereiche aus dem Self-Service-Portal (docs/portal.md). Die Datei legt
 # "owui-folder-sync portal init-db" an. Mit Portal darf "sources" auch leer sein.

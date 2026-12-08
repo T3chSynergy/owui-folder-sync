@@ -140,6 +140,7 @@ openwebui:
   url: https://openwebui.example.local
   api_key_file: C:\ProgramData\owui-folder-sync\api-key.dpapi
   create_missing_groups: true   # Vorgabe
+  # timeout: 120                # Sekunden je Anfrage, Vorgabe 120
 
 # runtime:                      # optional, Vorgabe unter Windows:
 #   state_dir: C:\ProgramData\owui-folder-sync

@@ -33,10 +33,12 @@ from owui_folder_sync.reconcile import (
 from owui_folder_sync.state import Entry, State
 from owui_folder_sync.sync import (
     Preview,
+    RetryingOikbClient,
     Scan,
     ScanError,
     SyncOutcome,
     check_delete_guard,
+    error_hints,
     execute,
     prepare_oikb,
     preview,
@@ -647,7 +649,8 @@ class Runner:
             log.warning(rep.message, extra={"collection": name})
             return
         log.debug("Sync fehlgeschlagen", exc_info=True, extra={"collection": name})
-        rep.status, rep.message = Status.FAILED, f"Sync fehlgeschlagen: {exc}"
+        rep.status = Status.FAILED
+        rep.message = " ".join([f"Sync fehlgeschlagen: {exc}", *error_hints([str(exc)])])
         self._alert(Severity.ERROR, EventId.COLLECTION_FAILED, rep.message, name)
 
     def _log_outcome(self, rep: CollectionReport, o: SyncOutcome) -> None:
@@ -662,7 +665,9 @@ class Runner:
         )
         if o.errors:
             rep.status = Status.FAILED
-            rep.message = f"{len(o.errors)} Fehler: " + "; ".join(o.errors[:5])
+            rep.message = " ".join(
+                [f"{len(o.errors)} Fehler: " + "; ".join(o.errors[:5]), *error_hints(o.errors)]
+            )
             self._alert(Severity.ERROR, EventId.COLLECTION_FAILED, rep.message, name)
         for w in o.warnings:
             log.warning(w, extra={"collection": name})
@@ -736,7 +741,7 @@ class _AbortError(Exception):
 def _oikb_client(
     url: str, api_key: str, timeout: float, transport: httpx.BaseTransport | None
 ) -> OikbClient:
-    client = OikbClient(url, api_key, timeout=timeout)
+    client = RetryingOikbClient(url, api_key, timeout=timeout)
     if transport is not None:  # nur für Tests: gleiche Attrappe wie für unseren Client
         client._http = httpx.Client(
             base_url=f"{url.rstrip('/')}/api/v1",
