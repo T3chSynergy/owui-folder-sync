@@ -12,9 +12,10 @@ import os
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
-from owui_folder_sync import runtime
+from owui_folder_sync import runtime, sync
 from owui_folder_sync.alerts import (
     Alert,
     EventId,
@@ -618,3 +619,60 @@ def test_delete_guard_ignores_moved_files() -> None:
     moved = Preview(added=6, modified=0, deleted=6, unchanged=0, moved=6)
     assert moved.removed == 0
     assert check_delete_guard(moved, 6, SETTINGS) is None
+
+
+# --------------------------------------------------------------------------- #
+# Abgleich wiederholen, Hinweise zu Fehlern
+# --------------------------------------------------------------------------- #
+
+
+def _diff_client(statuses: list[int]) -> tuple[sync.RetryingOikbClient, list[int]]:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status = statuses[min(len(calls), len(statuses) - 1)]
+        calls.append(status)
+        if status != 200:
+            return httpx.Response(status, request=request)
+        return httpx.Response(200, json={"added": [], "unmodified_count": 3})
+
+    client = sync.RetryingOikbClient("http://owui.test", "k")
+    client._http = httpx.Client(
+        base_url="http://owui.test/api/v1", transport=httpx.MockTransport(handler)
+    )
+    return client, calls
+
+
+def test_diff_retried_on_bad_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+    client, calls = _diff_client([502, 504, 200])
+    assert client.sync_diff("kb", [])["unmodified_count"] == 3
+    assert calls == [502, 504, 200]
+    assert waits == list(sync.DIFF_RETRY_DELAYS)
+
+
+def test_diff_gives_up_after_two_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    client, calls = _diff_client([502])
+    with pytest.raises(httpx.HTTPStatusError):
+        client.sync_diff("kb", [])
+    assert len(calls) == 3
+
+
+def test_diff_not_retried_on_client_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    client, calls = _diff_client([404])
+    with pytest.raises(httpx.HTTPStatusError):
+        client.sync_diff("kb", [])
+    assert calls == [404]
+
+
+def test_error_hints() -> None:
+    too_large = "a/b.pdf: Client error '413 Request Entity Too Large' for url 'x'"
+    hints = sync.error_hints([too_large, too_large, "c.pdf: The read operation timed out"])
+    assert len(hints) == 2
+    assert "uploadReadAheadSize" in hints[0]
+    assert "openwebui.timeout" in hints[1]
+    assert "Proxy" in sync.error_hints(["Server error '502 Bad Gateway' for url 'x'"])[0]
+    assert sync.error_hints(["Datei gesperrt"]) == []

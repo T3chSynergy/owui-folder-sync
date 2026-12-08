@@ -12,6 +12,9 @@ openwebui:
   # Lesegruppen, die es in Open WebUI noch nicht gibt, mit exakt diesem Namen
   # anlegen. OIDC-Anmeldungen ordnen die Benutzer dann automatisch zu.
   create_missing_groups: true
+  # Wartezeit je Anfrage an Open WebUI in Sekunden (Vorgabe 120). Bei großen
+  # Dateien oder Sammlungen mit Tausenden Dateien erhöhen, z. B. auf 600.
+  # timeout: 600
 
 # Bereiche aus dem Portal. Die Datei legt Install-OwuiPortal.ps1 an.
 portal:
@@ -23,6 +26,8 @@ defaults:
   include: ["*.pdf", "*.docx", "*.xlsx", "*.pptx", "*.txt", "*.md"]
   # Ausschlussliste für Ordner- und Dateinamen (* und ? erlaubt).
   # ignore: ["_Archiv", "Entwurf*", "*.tmp"]
+  # Steht vor Open WebUI ein IIS mit Standardeinstellung, nimmt er nur Uploads
+  # bis etwa 28,6 MB an: dann 28mb (docs/installation-windows.md, Fehlersuche).
   max_file_size: 1gb
   max_delete_ratio: 0.3       # mehr als 30 % Löschungen → Sammlung nicht anfassen
   delete_guard_min_files: 5   # … sofern mindestens 5 Dateien gelöscht würden

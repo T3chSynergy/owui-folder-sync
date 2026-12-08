@@ -41,11 +41,11 @@ public sealed partial class AreaValidator(IOptions<PortalOptions> options, IGrou
             }
             if (a.IsSubfolders && !placeholders.Contains(Placeholder))
             {
-                e.Add(nameof(a.Name), $"Im Modus „Unterordner“ muss der Name {Placeholder} enthalten.");
+                e.Add(nameof(a.Name), $"Im Modus „Unterordner“ muss der Name {Placeholder} enthalten. Modus und Name lassen sich zusammen in einem Schritt ändern.");
             }
             if (!a.IsSubfolders && placeholders.Count > 0)
             {
-                e.Add(nameof(a.Name), $"{Placeholder} ist nur im Modus „Unterordner“ erlaubt.");
+                e.Add(nameof(a.Name), $"{Placeholder} ist nur im Modus „Unterordner“ erlaubt. Beim Wechsel auf „Einzelordner“ Modus und Name zusammen ändern und dann speichern.");
             }
         }
 

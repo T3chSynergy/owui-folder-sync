@@ -99,14 +99,12 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
             DisabledSubfolders = existing.DisabledSubfolders;
         }
         var area = ToArea(existing);
-        if (Errors.Count == 0)
+        // alle Fehler auf einmal zeigen, nicht erst nach dem nächsten Speichern
+        foreach (var (field, list) in validator.ValidateArea(area, store.ListAreas()))
         {
-            foreach (var (field, list) in validator.ValidateArea(area, store.ListAreas()))
+            foreach (var msg in list)
             {
-                foreach (var msg in list)
-                {
-                    Errors.Add(field, msg);
-                }
+                Errors.Add(field, msg);
             }
         }
         if (Errors.Count > 0)
@@ -180,7 +178,11 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         var result = changed.IsSubfolders
             ? "Beim nächsten Lauf entsteht je Unterordner eine neue Wissenssammlung"
             : "Beim nächsten Lauf entsteht eine neue Wissenssammlung mit allen Dateien (auch aus den Unterordnern)";
-        return $"{what}. {result}; alles wird neu hochgeladen und indexiert. Die bisherigen Sammlungen "
+        var dropped = old.Mode != changed.Mode
+            ? " „Vorhandene Sammlung übernehmen“" + (changed.IsSubfolders ? "" : " und die ausgenommenen Unterordner")
+                + " gehören zum bisherigen Modus und werden geleert."
+            : "";
+        return $"{what}. {result}; alles wird neu hochgeladen und indexiert.{dropped} Die bisherigen Sammlungen "
             + "werden nicht gelöscht, sondern beim nächsten Gesamtlauf „verwaist“ und bleiben in Open WebUI sichtbar, "
             + "bis ein Admin sie unter „Verwaist“ löscht.";
     }
@@ -191,9 +193,9 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         var a = new Area
         {
             Id = existing?.Id ?? 0,
-            Name = f.Name.Trim(),
-            Path = f.Path.Trim(),
-            Mode = f.Mode,
+            Name = (f.Name ?? "").Trim(), // leeres Feld kommt als null an
+            Path = (f.Path ?? "").Trim(),
+            Mode = f.Mode ?? AreaModes.Folder,
             Description = f.Description,
             ReadGroups = Patterns.ParseList(f.ReadGroups),
             EditGroups = Patterns.ParseList(f.EditGroups),
@@ -246,6 +248,20 @@ public sealed class EditModel(PortalStore store, AreaValidator validator, ISyncC
         else
         {
             a.AdoptId = string.IsNullOrWhiteSpace(f.Adopt) ? null : f.Adopt.Trim();
+        }
+        if (existing is not null && existing.Mode != a.Mode)
+        {
+            // Übernahme und ausgenommene Unterordner gehören zum bisherigen Modus; beim
+            // Wechsel entstehen ohnehin neue Sammlungen. Sonst ließe sich nicht umschalten.
+            Errors.Remove("Adopt");
+            a.AdoptId = null;
+            a.AdoptMap.Clear();
+            f.Adopt = null;
+            if (!a.IsSubfolders)
+            {
+                a.Exclude = [];
+                f.Exclude = null;
+            }
         }
         return a;
     }
