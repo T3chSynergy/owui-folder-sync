@@ -134,7 +134,7 @@ jobs:
         run: dotnet publish portal/src/OwuiFolderSync.Portal -c Release -o "$RUNNER_TEMP/owui-portal"
 
       - name: Artefakt "owui-portal" (für Install-OwuiPortal.ps1 -PortalPath)
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: owui-portal
           path: ${{ runner.temp }}/owui-portal
